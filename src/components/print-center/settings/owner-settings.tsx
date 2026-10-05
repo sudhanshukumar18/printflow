@@ -1,0 +1,1493 @@
+"use client";
+
+import React, { useState, useEffect } from "react";
+import {
+  User, Shield, Store, Globe, MessageSquare,
+  Palette, Database, HelpCircle, Save, CheckCircle2,
+  Copy, Share2, QrCode, ExternalLink, Printer, KeyRound,
+  Download, Trash2, Smartphone, Volume2, Clock, MapPin, Phone,
+  HardDrive, ShieldCheck, RefreshCw, FileText
+} from "lucide-react";
+import { useUser, useClerk } from "@clerk/nextjs";
+import { useAuth } from "@/contexts/auth-context";
+import { useOrderStore } from "@/contexts/order-store-context";
+import { DEMO_PRINT_CENTER } from "@/lib/mock-data";
+import { CounterStandeeModal } from "./counter-standee-modal";
+import { THEMES, ThemeId, applyTheme, getSavedThemeId } from "@/lib/theme";
+import { saveShop, slugify } from "@/lib/multi-shop";
+
+type SettingsTab =
+  | "profile"
+  | "security"
+  | "shop"
+  | "ordering"
+  | "messaging"
+  | "appearance"
+  | "data"
+  | "support";
+
+interface OwnerSettingsProps {
+  initialTab?: SettingsTab;
+}
+
+export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
+  const { user: clerkUser } = useUser();
+  const clerk = useClerk();
+  const { user: authUser, setExternalUser } = useAuth();
+  const {
+    orders,
+    documentRetentionPolicy,
+    setDocumentRetentionPolicy,
+    purgeCompletedDocuments,
+    getStorageMetrics,
+  } = useOrderStore();
+
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [currentTheme, setCurrentTheme] = useState<ThemeId>("violet");
+
+  // Profile fields (Screenshot 3)
+  const [displayName, setDisplayName] = useState(() => {
+    try {
+      const saved = localStorage.getItem("printflow_shop_info");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.ownerName && parsed.ownerName.trim()) {
+          return parsed.ownerName.trim();
+        }
+      }
+    } catch {}
+    return clerkUser?.fullName || clerkUser?.firstName || authUser?.fullName || "sudhanshu kumar";
+  });
+  const emailAddress = clerkUser?.primaryEmailAddress?.emailAddress || authUser?.email || "sudhanshu18k@gmail.com";
+  const [phoneNumber, setPhoneNumber] = useState("+91 98765 43210");
+
+  // Shop Business details
+  const [shopName, setShopName] = useState(DEMO_PRINT_CENTER.name);
+  const [shopAddress, setShopAddress] = useState(DEMO_PRINT_CENTER.address);
+  const [shopPhone, setShopPhone] = useState(DEMO_PRINT_CENTER.phone);
+  const [upiId, setUpiId] = useState("quickprint@okhdfcbank");
+  const [openTime, setOpenTime] = useState("08:30");
+  const [closeTime, setCloseTime] = useState("21:00");
+
+  // Online ordering & alerts
+  const [autoAccept, setAutoAccept] = useState(false);
+  const [whatsappAlerts, setWhatsappAlerts] = useState(true);
+  const [soundAlerts, setSoundAlerts] = useState(true);
+  const [customerUrl, setCustomerUrl] = useState("http://localhost:3000/?store=quickprint");
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [showStandeeModal, setShowStandeeModal] = useState(false);
+
+  // Feedback toast
+  const [toastMessage, setToastMessage] = useState("");
+
+  useEffect(() => {
+    setCurrentTheme(getSavedThemeId());
+    const handleThemeChange = (e: Event) => {
+      const customEvent = e as CustomEvent<{ themeId: ThemeId }>;
+      if (customEvent.detail?.themeId) {
+        setCurrentTheme(customEvent.detail.themeId);
+      }
+    };
+    window.addEventListener("printflow:theme-change", handleThemeChange);
+    return () => window.removeEventListener("printflow:theme-change", handleThemeChange);
+  }, []);
+
+  const handleSelectTheme = (themeId: ThemeId) => {
+    setCurrentTheme(themeId);
+    applyTheme(themeId);
+    const themeObj = THEMES.find((t) => t.id === themeId);
+    showToast(`Applied ${themeObj?.name || themeId} accent theme!`);
+  };
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setCustomerUrl(`${window.location.origin}/?store=quickprint`);
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("printflow_shop_info");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.name) setShopName(parsed.name);
+        if (parsed.ownerName) setDisplayName(parsed.ownerName);
+        if (parsed.phone) {
+          setShopPhone(parsed.phone);
+          setPhoneNumber(parsed.phone);
+        }
+        if (parsed.address) setShopAddress(parsed.address);
+        if (parsed.upiId) setUpiId(parsed.upiId);
+        if (parsed.openTime) setOpenTime(parsed.openTime);
+        if (parsed.closeTime) setCloseTime(parsed.closeTime);
+        if (typeof parsed.autoAccept === "boolean") setAutoAccept(parsed.autoAccept);
+        if (typeof parsed.whatsappAlerts === "boolean") setWhatsappAlerts(parsed.whatsappAlerts);
+        if (typeof parsed.soundAlerts === "boolean") setSoundAlerts(parsed.soundAlerts);
+      } else if (clerkUser?.fullName) {
+        setDisplayName(clerkUser.fullName);
+      }
+    } catch {}
+  }, [clerkUser]);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(""), 3000);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const existing = localStorage.getItem("printflow_shop_info");
+      const parsed = existing ? JSON.parse(existing) : {};
+      const updated = {
+        ...parsed,
+        ownerName: displayName,
+        phone: phoneNumber,
+        updatedAt: new Date().toISOString(),
+      };
+      localStorage.setItem("printflow_shop_info", JSON.stringify(updated));
+
+      // Also sync printflow_user in localStorage
+      try {
+        const savedUser = localStorage.getItem("printflow_user");
+        const parsedUser = savedUser ? JSON.parse(savedUser) : {};
+        const updatedUser = {
+          ...parsedUser,
+          fullName: displayName,
+          phone: phoneNumber,
+        };
+        localStorage.setItem("printflow_user", JSON.stringify(updatedUser));
+      } catch {}
+
+      // Update auth context state immediately
+      if (setExternalUser && authUser) {
+        setExternalUser({
+          ...authUser,
+          fullName: displayName,
+          phone: phoneNumber,
+        });
+      }
+
+      // Sync with Clerk user account if signed in
+      if (clerkUser && clerkUser.update) {
+        try {
+          const parts = displayName.trim().split(" ");
+          const firstName = parts[0] || displayName;
+          const lastName = parts.slice(1).join(" ") || "";
+          await clerkUser.update({ firstName, lastName });
+        } catch (err) {
+          console.warn("Could not sync name to Clerk account:", err);
+        }
+      }
+
+      // Broadcast update event so all components update instantaneously
+      window.dispatchEvent(
+        new CustomEvent("printflow:profile-update", {
+          detail: { ownerName: displayName, phone: phoneNumber },
+        })
+      );
+
+      showToast("Profile information saved successfully!");
+    } catch {
+      showToast("Profile saved locally.");
+    }
+  };
+
+  const handleSaveShopDetails = (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const existing = localStorage.getItem("printflow_shop_info");
+      const parsed = existing ? JSON.parse(existing) : {};
+      const shopSlug = parsed.slug || slugify(shopName);
+      const updated = {
+        ...parsed,
+        name: shopName,
+        slug: shopSlug,
+        address: shopAddress,
+        phone: shopPhone,
+        upiId,
+        openTime,
+        closeTime,
+        autoAccept,
+        whatsappAlerts,
+        soundAlerts,
+        updatedAt: new Date().toISOString(),
+      };
+      localStorage.setItem("printflow_shop_info", JSON.stringify(updated));
+
+      // Sync with global multi-shop registry
+      const shopId = parsed.id || authUser?.printCenterId || "center_001";
+      saveShop({
+        id: shopId,
+        ownerId: authUser?.id || "owner_admin",
+        name: shopName,
+        slug: shopSlug,
+        address: shopAddress,
+        phone: shopPhone,
+        upiId,
+        status: "ACTIVE",
+        createdAt: parsed.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+
+      if (typeof window !== "undefined") {
+        setCustomerUrl(`${window.location.origin}/?store=${shopSlug}`);
+      }
+
+      showToast("Store settings saved successfully!");
+    } catch {
+      showToast("Store settings saved locally.");
+    }
+  };
+
+  const handleCopyLink = () => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(customerUrl);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2500);
+      showToast("Customer order link copied to clipboard!");
+    }
+  };
+
+  const handleShareWhatsApp = () => {
+    const message = `Hello! You can upload documents and configure your prints at ${shopName} directly from your phone here:\n${customerUrl}\n\nSkip the line and pick up when ready!`;
+    const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`;
+    window.open(waUrl, "_blank");
+  };
+
+  const handleExportCSV = () => {
+    if (orders.length === 0) {
+      showToast("No orders available to export.");
+      return;
+    }
+    const headers = ["Order ID", "Customer Name", "Status", "Total Amount", "Created At"];
+    const rows = orders.map((o) => [
+      o.id,
+      `"${o.customerName || "Customer"}"`,
+      o.status,
+      o.totalAmount,
+      `"${o.createdAt}"`,
+    ]);
+    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `printflow_orders_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast("Orders exported to CSV successfully!");
+  };
+
+  const navItems = [
+    { id: "profile" as const, label: "Profile", icon: User },
+    { id: "security" as const, label: "Security", icon: Shield },
+    { id: "shop" as const, label: "Print Center", icon: Store },
+    { id: "ordering" as const, label: "Online Ordering", icon: Globe },
+    { id: "messaging" as const, label: "Messaging", icon: MessageSquare },
+    { id: "appearance" as const, label: "Appearance", icon: Palette },
+    { id: "data" as const, label: "Data", icon: Database },
+    { id: "support" as const, label: "Support", icon: HelpCircle },
+  ];
+
+  const userInitial = (displayName.charAt(0) || "S").toUpperCase();
+
+  return (
+    <div className="pf-animate-in" style={{ paddingBottom: 48, maxWidth: 1100, margin: "0 auto" }}>
+      {/* Page Title & Subtitle (matching Screenshot 3) */}
+      <div style={{ marginBottom: 28 }}>
+        <h1 style={{ fontSize: 30, fontWeight: 900, color: "#0f172a", margin: "0 0 4px 0", letterSpacing: "-0.02em" }}>
+          Settings
+        </h1>
+        <div
+          style={{
+            fontSize: 11,
+            fontWeight: 800,
+            color: "var(--pf-accent, #6366f1)",
+            textTransform: "uppercase",
+            letterSpacing: "0.08em",
+          }}
+        >
+          MANAGE YOUR ACCOUNT AND PREFERENCES
+        </div>
+      </div>
+
+      {/* Toast Alert */}
+      {toastMessage && (
+        <div
+          className="pf-animate-in"
+          style={{
+            padding: "12px 18px",
+            background: "linear-gradient(135deg, var(--pf-accent-light, rgba(99, 102, 241, 0.1)), var(--pf-blue-50, #ede9fe))",
+            border: "1px solid var(--pf-blue-300, rgba(99, 102, 241, 0.25))",
+            borderRadius: "12px",
+            color: "var(--pf-accent, #4f46e5)",
+            fontSize: 13,
+            fontWeight: 700,
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            marginBottom: 24,
+            boxShadow: "0 4px 12px var(--pf-accent-shadow, rgba(99, 102, 241, 0.08))",
+          }}
+        >
+          <CheckCircle2 size={18} color="var(--pf-accent, #6366f1)" />
+          {toastMessage}
+        </div>
+      )}
+
+      {/* Two Column Layout (Screenshot 3) */}
+      <div style={{ display: "grid", gridTemplateColumns: "220px 1fr", gap: 32, alignItems: "start" }}>
+        {/* Left Column: Navigation Sidebar */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {navItems.map((item) => {
+            const isActive = activeTab === item.id;
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "11px 16px",
+                  borderRadius: "12px",
+                  border: "none",
+                  background: isActive ? "white" : "transparent",
+                  color: isActive ? "var(--pf-accent, #6366f1)" : "#64748b",
+                  fontWeight: isActive ? 700 : 500,
+                  fontSize: 14,
+                  cursor: "pointer",
+                  textAlign: "left",
+                  boxShadow: isActive ? "0 4px 14px rgba(0, 0, 0, 0.05)" : "none",
+                  transition: "all 0.15s ease",
+                }}
+                onMouseEnter={(e) => {
+                  if (!isActive) e.currentTarget.style.color = "#1e293b";
+                }}
+                onMouseLeave={(e) => {
+                  if (!isActive) e.currentTarget.style.color = "#64748b";
+                }}
+              >
+                <Icon size={18} color={isActive ? "var(--pf-accent, #6366f1)" : "#64748b"} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Right Column: Settings Content Card (Screenshot 3) */}
+        <div
+          style={{
+            background: "white",
+            borderRadius: "20px",
+            padding: "36px",
+            boxShadow: "0 4px 24px rgba(0, 0, 0, 0.04)",
+            border: "1px solid rgba(226, 232, 240, 0.8)",
+            minHeight: 480,
+          }}
+        >
+          {/* TAB 1: PROFILE (Direct match to Screenshot 3) */}
+          {activeTab === "profile" && (
+            <form onSubmit={handleSaveProfile}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 28 }}>
+                <User size={20} color="#0f172a" />
+                <h2 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                  Profile Information
+                </h2>
+              </div>
+
+              {/* Avatar & User Header */}
+              <div style={{ display: "flex", alignItems: "center", gap: 18, marginBottom: 32 }}>
+                <div
+                  style={{
+                    width: 60,
+                    height: 60,
+                    borderRadius: "16px",
+                    background: "var(--pf-accent-gradient, linear-gradient(135deg, #6366f1, #7c3aed))",
+                    color: "white",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontSize: 24,
+                    fontWeight: 800,
+                    boxShadow: "0 8px 20px var(--pf-accent-shadow, rgba(99, 102, 241, 0.3))",
+                    overflow: "hidden",
+                  }}
+                >
+                  {clerkUser?.imageUrl ? (
+                    <img src={clerkUser.imageUrl} alt="Avatar" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                  ) : (
+                    userInitial
+                  )}
+                </div>
+                <div>
+                  <div style={{ fontSize: 16, fontWeight: 800, color: "#0f172a" }}>
+                    {displayName}
+                  </div>
+                  <div style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>
+                    {emailAddress}
+                  </div>
+                </div>
+              </div>
+
+              {/* Display Name Input */}
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                  Display Name
+                </label>
+                <input
+                  type="text"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "12px 16px",
+                    borderRadius: "10px",
+                    border: "1px solid #e2e8f0",
+                    fontSize: 14,
+                    color: "#0f172a",
+                    background: "white",
+                    outline: "none",
+                  }}
+                  required
+                />
+              </div>
+
+              {/* Email Address Input */}
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                  Email Address
+                </label>
+                <input
+                  type="email"
+                  value={emailAddress}
+                  disabled
+                  style={{
+                    width: "100%",
+                    padding: "12px 16px",
+                    borderRadius: "10px",
+                    border: "1px solid #e2e8f0",
+                    fontSize: 14,
+                    color: "#64748b",
+                    background: "#f8fafc",
+                    cursor: "not-allowed",
+                  }}
+                />
+                <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 6 }}>
+                  Email is managed by your authentication provider.
+                </div>
+              </div>
+
+              {/* Phone Number Input */}
+              <div style={{ marginBottom: 28 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                  Phone Number
+                </label>
+                <input
+                  type="tel"
+                  value={phoneNumber}
+                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  placeholder="+91 98765 43210"
+                  style={{
+                    width: "100%",
+                    padding: "12px 16px",
+                    borderRadius: "10px",
+                    border: "1px solid #e2e8f0",
+                    fontSize: 14,
+                    color: "#0f172a",
+                    background: "white",
+                    outline: "none",
+                  }}
+                />
+                <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 6 }}>
+                  This helps the PrintFlow team and your customers assist you better.
+                </div>
+              </div>
+
+              {/* Purple Gradient Save Changes Button */}
+              <button
+                type="submit"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "12px 24px",
+                  borderRadius: "12px",
+                  background: "var(--pf-accent-gradient, linear-gradient(135deg, #6366f1, #8b5cf6))",
+                  color: "white",
+                  fontSize: 14,
+                  fontWeight: 700,
+                  border: "none",
+                  cursor: "pointer",
+                  boxShadow: "0 6px 16px var(--pf-accent-shadow, rgba(99, 102, 241, 0.3))",
+                  transition: "opacity 0.15s ease",
+                }}
+              >
+                <Save size={16} />
+                Save Changes
+              </button>
+            </form>
+          )}
+
+          {/* TAB 2: SECURITY (Clerk Password, MFA, Active Sessions) */}
+          {activeTab === "security" && (
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 24 }}>
+                <Shield size={20} color="#0f172a" />
+                <h2 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                  Account Security
+                </h2>
+              </div>
+
+              <div
+                style={{
+                  padding: 22,
+                  borderRadius: "16px",
+                  background: "#f8fafc",
+                  border: "1px solid #e2e8f0",
+                  marginBottom: 24,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 14 }}>
+                  <div
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: "12px",
+                      background: "var(--pf-accent-light, rgba(99, 102, 241, 0.1))",
+                      color: "var(--pf-accent, #6366f1)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <KeyRound size={22} />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", marginBottom: 4 }}>
+                      Clerk Authentication Provider
+                    </div>
+                    <p style={{ fontSize: 13, color: "#64748b", margin: "0 0 16px 0", lineHeight: 1.5 }}>
+                      Your login credentials, password encryption, and multi-factor authentication (2FA) are safely guarded by Clerk.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => clerk?.openUserProfile?.()}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "10px 18px",
+                        borderRadius: "10px",
+                        background: "var(--pf-accent, #6366f1)",
+                        color: "white",
+                        fontSize: 13,
+                        fontWeight: 700,
+                        border: "none",
+                        cursor: "pointer",
+                        boxShadow: "0 4px 12px var(--pf-accent-shadow, rgba(99, 102, 241, 0.25))",
+                      }}
+                    >
+                      <ExternalLink size={15} />
+                      Manage Password & Two-Factor Auth
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+                <div style={{ padding: 18, borderRadius: "14px", border: "1px solid #e2e8f0" }}>
+                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 600 }}>Clerk User ID</div>
+                  <div style={{ fontSize: 13, fontFamily: "monospace", color: "#0f172a", marginTop: 4 }}>
+                    {clerkUser?.id || "usr_clerk_verified"}
+                  </div>
+                </div>
+                <div style={{ padding: 18, borderRadius: "14px", border: "1px solid #e2e8f0" }}>
+                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 600 }}>Security Status</div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: "#16a34a", marginTop: 4, display: "flex", alignItems: "center", gap: 6 }}>
+                    <CheckCircle2 size={16} /> Active & Protected
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: PRINT CENTER / SHOP */}
+          {activeTab === "shop" && (
+            <form onSubmit={handleSaveShopDetails}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 24 }}>
+                <Store size={20} color="#0f172a" />
+                <h2 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                  Print Center Details
+                </h2>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginBottom: 20 }}>
+                <div>
+                  <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                    Shop / Xerox Center Name
+                  </label>
+                  <input
+                    type="text"
+                    value={shopName}
+                    onChange={(e) => setShopName(e.target.value)}
+                    style={{ width: "100%", padding: "12px 16px", borderRadius: "10px", border: "1px solid #e2e8f0", fontSize: 14 }}
+                    required
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                    Counter Contact / Phone
+                  </label>
+                  <input
+                    type="tel"
+                    value={shopPhone}
+                    onChange={(e) => setShopPhone(e.target.value)}
+                    style={{ width: "100%", padding: "12px 16px", borderRadius: "10px", border: "1px solid #e2e8f0", fontSize: 14 }}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                  Counter UPI ID (For Direct Payments)
+                </label>
+                <input
+                  type="text"
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  placeholder="quickprint@okhdfcbank"
+                  style={{ width: "100%", padding: "12px 16px", borderRadius: "10px", border: "1px solid #e2e8f0", fontSize: 14 }}
+                />
+                <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 6 }}>
+                  Customers can scan and pay directly to this UPI address on order completion.
+                </div>
+              </div>
+
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                  Physical Shop Address
+                </label>
+                <input
+                  type="text"
+                  value={shopAddress}
+                  onChange={(e) => setShopAddress(e.target.value)}
+                  style={{ width: "100%", padding: "12px 16px", borderRadius: "10px", border: "1px solid #e2e8f0", fontSize: 14 }}
+                  required
+                />
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginBottom: 28 }}>
+                <div>
+                  <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                    Opening Time
+                  </label>
+                  <input
+                    type="time"
+                    value={openTime}
+                    onChange={(e) => setOpenTime(e.target.value)}
+                    style={{ width: "100%", padding: "12px 16px", borderRadius: "10px", border: "1px solid #e2e8f0", fontSize: 14 }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                    Closing Time
+                  </label>
+                  <input
+                    type="time"
+                    value={closeTime}
+                    onChange={(e) => setCloseTime(e.target.value)}
+                    style={{ width: "100%", padding: "12px 16px", borderRadius: "10px", border: "1px solid #e2e8f0", fontSize: 14 }}
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "12px 24px",
+                  borderRadius: "12px",
+                  background: "var(--pf-accent-gradient, linear-gradient(135deg, #6366f1, #8b5cf6))",
+                  color: "white",
+                  fontSize: 14,
+                  fontWeight: 700,
+                  border: "none",
+                  cursor: "pointer",
+                  boxShadow: "0 6px 16px var(--pf-accent-shadow, rgba(99, 102, 241, 0.3))",
+                }}
+              >
+                <Save size={16} />
+                Save Store Details
+              </button>
+            </form>
+          )}
+
+          {/* TAB 4: ONLINE ORDERING & QR STAND */}
+          {activeTab === "ordering" && (
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 24 }}>
+                <Globe size={20} color="#0f172a" />
+                <h2 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                  Online Ordering & Counter QR
+                </h2>
+              </div>
+
+              {/* Counter QR Stand Banner */}
+              <div
+                style={{
+                  padding: 24,
+                  borderRadius: "16px",
+                  background: "linear-gradient(135deg, rgba(99, 102, 241, 0.05), rgba(139, 92, 246, 0.08))",
+                  border: "2px solid #c7d2fe",
+                  marginBottom: 28,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 20 }}>
+                  <div
+                    onClick={() => setShowStandeeModal(true)}
+                    style={{
+                      width: 80,
+                      height: 80,
+                      borderRadius: "12px",
+                      background: "white",
+                      padding: 6,
+                      border: "1px solid #e2e8f0",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      cursor: "pointer",
+                      boxShadow: "0 4px 12px rgba(0,0,0,0.06)",
+                      flexShrink: 0,
+                    }}
+                    title="Click to preview printable standee"
+                  >
+                    <QrCode size={64} color="#4f46e5" />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: 16, fontWeight: 800, color: "#0f172a", marginBottom: 4 }}>
+                      Printable Counter Standee (Ready to Print)
+                    </div>
+                    <p style={{ fontSize: 13, color: "#64748b", margin: "0 0 16px 0", lineHeight: 1.5 }}>
+                      Print an A4/A5 counter poster with your shop logo and live ordering QR code. Place it on your front desk so customers can upload prints directly from their phones.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowStandeeModal(true)}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "10px 18px",
+                        borderRadius: "10px",
+                        background: "var(--pf-accent, #6366f1)",
+                        color: "white",
+                        fontSize: 13,
+                        fontWeight: 700,
+                        border: "none",
+                        cursor: "pointer",
+                        boxShadow: "0 4px 12px var(--pf-accent-shadow, rgba(99, 102, 241, 0.25))",
+                      }}
+                    >
+                      <Printer size={16} />
+                      Generate & Print Counter Standee
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Customer Direct Order Link */}
+              <div style={{ marginBottom: 28 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                  Direct Customer Upload Link
+                </label>
+                <div style={{ display: "flex", gap: 10 }}>
+                  <input
+                    type="text"
+                    value={customerUrl}
+                    readOnly
+                    style={{ flex: 1, padding: "12px 16px", borderRadius: "10px", border: "1px solid #e2e8f0", background: "#f8fafc", fontSize: 13 }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyLink}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "10px 16px",
+                      borderRadius: "10px",
+                      background: linkCopied ? "#16a34a" : "#0f172a",
+                      color: "white",
+                      fontSize: 13,
+                      fontWeight: 600,
+                      border: "none",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Copy size={15} />
+                    {linkCopied ? "Copied!" : "Copy Link"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleShareWhatsApp}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "10px 16px",
+                      borderRadius: "10px",
+                      background: "#25D366",
+                      color: "white",
+                      fontSize: 13,
+                      fontWeight: 600,
+                      border: "none",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Share2 size={15} />
+                    Share
+                  </button>
+                </div>
+              </div>
+
+              {/* Auto-Accept Toggle */}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "18px 20px",
+                  borderRadius: "14px",
+                  border: "1px solid #e2e8f0",
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>Auto-Accept Orders</div>
+                  <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                    Automatically accept incoming customer print orders into the active queue.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={autoAccept}
+                  onChange={(e) => {
+                    setAutoAccept(e.target.checked);
+                    showToast(`Auto-accept ${e.target.checked ? "enabled" : "disabled"}`);
+                  }}
+                  style={{ width: 20, height: 20, cursor: "pointer", accentColor: "var(--pf-accent, #6366f1)" }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: MESSAGING & NOTIFICATIONS */}
+          {activeTab === "messaging" && (
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 24 }}>
+                <MessageSquare size={20} color="#0f172a" />
+                <h2 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                  Messaging & Notifications
+                </h2>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "18px 20px",
+                    borderRadius: "14px",
+                    border: "1px solid #e2e8f0",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                    <div style={{ width: 40, height: 40, borderRadius: "10px", background: "rgba(37, 211, 102, 0.1)", display: "flex", alignItems: "center", justifyContent: "center", color: "#25D366" }}>
+                      <Share2 size={20} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>WhatsApp Pickup Notifications</div>
+                      <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                        Generate ready-to-send WhatsApp pickup messages when prints are completed.
+                      </div>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={whatsappAlerts}
+                    onChange={(e) => {
+                      setWhatsappAlerts(e.target.checked);
+                      showToast(`WhatsApp alerts ${e.target.checked ? "enabled" : "disabled"}`);
+                    }}
+                    style={{ width: 20, height: 20, cursor: "pointer", accentColor: "var(--pf-accent, #6366f1)" }}
+                  />
+                </div>
+
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "18px 20px",
+                    borderRadius: "14px",
+                    border: "1px solid #e2e8f0",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                    <div style={{ width: 40, height: 40, borderRadius: "10px", background: "var(--pf-accent-light, rgba(99, 102, 241, 0.1))", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--pf-accent, #6366f1)" }}>
+                      <Volume2 size={20} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>Terminal Sound Chime</div>
+                      <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                        Play an audible chime whenever a customer sends a new print order.
+                      </div>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={soundAlerts}
+                    onChange={(e) => {
+                      setSoundAlerts(e.target.checked);
+                      showToast(`Sound alerts ${e.target.checked ? "enabled" : "disabled"}`);
+                    }}
+                    style={{ width: 20, height: 20, cursor: "pointer", accentColor: "var(--pf-accent, #6366f1)" }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 6: APPEARANCE (5 Accent Color Themes) */}
+          {activeTab === "appearance" && (
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
+                <Palette size={20} color="#0f172a" />
+                <h2 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                  Appearance & Accent Color Themes
+                </h2>
+              </div>
+              <p style={{ fontSize: 13, color: "#64748b", margin: "0 0 24px 0" }}>
+                Select an accent color theme. Changes apply dynamically across the entire app in real time without requiring a reload.
+              </p>
+
+              {/* 5 Themes Grid */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 16, marginBottom: 28 }}>
+                {THEMES.map((theme) => {
+                  const isSelected = currentTheme === theme.id;
+                  return (
+                    <div
+                      key={theme.id}
+                      onClick={() => handleSelectTheme(theme.id)}
+                      style={{
+                        padding: 18,
+                        borderRadius: "16px",
+                        border: isSelected ? `2.5px solid ${theme.primaryColor}` : "1.5px solid #e2e8f0",
+                        background: isSelected ? "rgba(255, 255, 255, 0.98)" : "#f8fafc",
+                        boxShadow: isSelected
+                          ? `0 8px 24px ${theme.variables["--pf-accent-shadow"] || "rgba(0,0,0,0.12)"}`
+                          : "none",
+                        cursor: "pointer",
+                        transition: "all 0.2s cubic-bezier(0.4, 0, 0.2, 1)",
+                        transform: isSelected ? "translateY(-2px)" : "none",
+                      }}
+                      onMouseEnter={(e) => {
+                        if (!isSelected) {
+                          e.currentTarget.style.borderColor = "#cbd5e1";
+                          e.currentTarget.style.transform = "translateY(-1px)";
+                        }
+                      }}
+                      onMouseLeave={(e) => {
+                        if (!isSelected) {
+                          e.currentTarget.style.borderColor = "#e2e8f0";
+                          e.currentTarget.style.transform = "none";
+                        }
+                      }}
+                    >
+                      {/* Gradient Swatch Banner */}
+                      <div
+                        style={{
+                          height: 48,
+                          borderRadius: "12px",
+                          background: theme.gradient,
+                          marginBottom: 14,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "flex-end",
+                          paddingRight: 12,
+                          boxShadow: "0 3px 10px rgba(0,0,0,0.1)",
+                        }}
+                      >
+                        {isSelected && (
+                          <div
+                            style={{
+                              width: 24,
+                              height: 24,
+                              borderRadius: "50%",
+                              background: "white",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              color: theme.primaryColor,
+                              boxShadow: "0 2px 6px rgba(0,0,0,0.2)",
+                            }}
+                          >
+                            <CheckCircle2 size={16} />
+                          </div>
+                        )}
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                        <div style={{ fontSize: 16, fontWeight: 800, color: "#0f172a" }}>
+                          {theme.name}
+                        </div>
+                        {isSelected && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 800,
+                              padding: "2px 8px",
+                              borderRadius: 100,
+                              background: theme.variables["--pf-accent-light"] || "#f1f5f9",
+                              color: theme.primaryColor,
+                            }}
+                          >
+                            ACTIVE
+                          </span>
+                        )}
+                      </div>
+
+                      <p style={{ fontSize: 12, color: "#64748b", margin: 0, lineHeight: 1.45 }}>
+                        {theme.description}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Real-Time Live UI Component Preview */}
+              <div
+                style={{
+                  padding: 24,
+                  borderRadius: "16px",
+                  border: "1px solid #e2e8f0",
+                  background: "#ffffff",
+                  boxShadow: "0 4px 18px rgba(0, 0, 0, 0.03)",
+                }}
+              >
+                <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a", marginBottom: 4 }}>
+                  Live Component Preview
+                </div>
+                <p style={{ fontSize: 12, color: "#64748b", margin: "0 0 16px 0" }}>
+                  These UI components respond dynamically to your selected CSS variables.
+                </p>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="pf-btn pf-btn-primary"
+                    style={{ display: "inline-flex", alignItems: "center", gap: 8 }}
+                  >
+                    <span>Primary Button</span>
+                  </button>
+
+                  <div
+                    style={{
+                      padding: "8px 18px",
+                      borderRadius: "12px",
+                      background: "var(--pf-accent-gradient)",
+                      color: "white",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      boxShadow: "0 4px 14px var(--pf-accent-shadow)",
+                    }}
+                  >
+                    Active Nav Pill
+                  </div>
+
+                  <span
+                    className="pf-gradient-text"
+                    style={{ fontSize: 20, fontWeight: 900 }}
+                  >
+                    Gradient Brand Heading
+                  </span>
+
+                  <span
+                    style={{
+                      padding: "4px 12px",
+                      borderRadius: 100,
+                      background: "var(--pf-accent-light)",
+                      color: "var(--pf-accent)",
+                      fontSize: 12,
+                      fontWeight: 700,
+                    }}
+                  >
+                    Live Status Badge
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 7: DATA & STORAGE MANAGEMENT */}
+          {activeTab === "data" && (() => {
+            const metrics = getStorageMetrics();
+            const usedMB = (metrics.usedBytes / (1024 * 1024)).toFixed(1);
+            const totalMB = 5120; // 5 GB
+            const percentUsed = Math.min(100, Math.max(0.2, (metrics.usedBytes / metrics.maxBytes) * 100)).toFixed(1);
+
+            const handlePurgeNow = () => {
+              const res = purgeCompletedDocuments();
+              if (res.purgedCount > 0) {
+                const freedMB = (res.freedBytes / (1024 * 1024)).toFixed(1);
+                showToast(`Cleaned ${res.purgedCount} completed order file(s) and freed ~${freedMB} MB!`);
+              } else {
+                showToast("All completed order documents are already clean. Storage is optimal!");
+              }
+            };
+
+            return (
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                  <Database size={20} color="#0f172a" />
+                  <h2 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                    Cloud Storage & Document Retention
+                  </h2>
+                </div>
+                <p style={{ fontSize: 13, color: "#64748b", margin: "0 0 24px 0" }}>
+                  Monitor your Firebase Cloud Storage capacity, configure automated document cleanup for customer privacy, and export order history.
+                </p>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+                  {/* Storage Usage Card (Firebase 5GB Free Tier) */}
+                  <div
+                    style={{
+                      padding: 24,
+                      borderRadius: "16px",
+                      border: "1px solid #e2e8f0",
+                      background: "linear-gradient(135deg, #ffffff, #f8fafc)",
+                      boxShadow: "0 2px 8px rgba(0, 0, 0, 0.02)",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                        <div
+                          style={{
+                            width: 44,
+                            height: 44,
+                            borderRadius: "12px",
+                            background: "var(--pf-accent-light, rgba(99, 102, 241, 0.1))",
+                            color: "var(--pf-accent, #6366f1)",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <HardDrive size={22} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>
+                            Firebase Cloud Storage Capacity
+                          </div>
+                          <div style={{ fontSize: 12, color: "#64748b" }}>
+                            Connected to bucket: <code>printflow-31f9a.firebasestorage.app</code>
+                          </div>
+                        </div>
+                      </div>
+
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 800,
+                          padding: "4px 10px",
+                          borderRadius: 100,
+                          background: "#dcfce7",
+                          color: "#16a34a",
+                        }}
+                      >
+                        5 GB FREE TIER ACTIVE
+                      </span>
+                    </div>
+
+                    {/* Progress Bar */}
+                    <div style={{ marginBottom: 14 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 6 }}>
+                        <span style={{ fontWeight: 700, color: "#0f172a" }}>
+                          {usedMB} MB used <span style={{ color: "#64748b", fontWeight: 500 }}>of 5,120 MB (5.0 GB)</span>
+                        </span>
+                        <span style={{ fontWeight: 700, color: "var(--pf-accent, #6366f1)" }}>
+                          {percentUsed}%
+                        </span>
+                      </div>
+                      <div style={{ width: "100%", height: 10, borderRadius: 100, background: "#e2e8f0", overflow: "hidden" }}>
+                        <div
+                          style={{
+                            width: `${percentUsed}%`,
+                            minWidth: 8,
+                            height: "100%",
+                            background: "var(--pf-accent-gradient, linear-gradient(135deg, #6366f1, #7c3aed))",
+                            borderRadius: 100,
+                            transition: "width 0.3s ease",
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, paddingTop: 14, borderTop: "1px dashed #e2e8f0" }}>
+                      <div style={{ padding: "10px 14px", background: "white", borderRadius: "10px", border: "1px solid #f1f5f9" }}>
+                        <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>Active Customer Files</div>
+                        <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
+                          {metrics.activeFilesCount} document{metrics.activeFilesCount !== 1 ? "s" : ""}
+                        </div>
+                      </div>
+                      <div style={{ padding: "10px 14px", background: "white", borderRadius: "10px", border: "1px solid #f1f5f9" }}>
+                        <div style={{ fontSize: 11, color: "#64748b", fontWeight: 600 }}>Purged & Cleaned Files</div>
+                        <div style={{ fontSize: 18, fontWeight: 800, color: "#059669", marginTop: 2 }}>
+                          {metrics.purgedFilesCount} cleaned (0 MB used)
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Auto-Cleanup & Document Retention Policy Card */}
+                  <div
+                    style={{
+                      padding: 24,
+                      borderRadius: "16px",
+                      border: "1px solid #e2e8f0",
+                      background: "white",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
+                      <ShieldCheck size={20} color="#059669" />
+                      <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>
+                        Automatic Document Cleanup (Privacy & Storage Optimization)
+                      </div>
+                    </div>
+                    <p style={{ fontSize: 13, color: "#64748b", margin: "0 0 18px 0", lineHeight: 1.5 }}>
+                      Customer Xerox papers, student notes, and ID documents only need to be stored until printed and collected.
+                      Auto-cleanup deletes completed PDF files automatically, ensuring customer data privacy and guaranteeing your <strong>5 GB free storage never fills up</strong>.
+                    </p>
+
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 20 }}>
+                      {[
+                        {
+                          id: "immediate" as const,
+                          title: "Immediate (Upon Pickup / Delivery)",
+                          desc: "Delete PDF files immediately the moment the order is marked Completed / Collected.",
+                        },
+                        {
+                          id: "24h" as const,
+                          title: "24 Hours After Collection (Recommended)",
+                          desc: "Retain documents for 24 hours in case customer asks to reprint, then automatically purge.",
+                        },
+                        {
+                          id: "48h" as const,
+                          title: "48 Hours After Collection",
+                          desc: "Retain documents for 2 days before purging.",
+                        },
+                        {
+                          id: "7d" as const,
+                          title: "7 Days After Collection",
+                          desc: "Retain documents for 1 week before purging.",
+                        },
+                        {
+                          id: "manual" as const,
+                          title: "Keep Indefinitely (Manual Cleanup Only)",
+                          desc: "Files are retained until you manually click the purge button below.",
+                        },
+                      ].map((policy) => {
+                        const isSelected = documentRetentionPolicy === policy.id;
+                        return (
+                          <label
+                            key={policy.id}
+                            onClick={() => {
+                              setDocumentRetentionPolicy(policy.id);
+                              showToast(`Updated retention policy to: ${policy.title}`);
+                            }}
+                            style={{
+                              display: "flex",
+                              alignItems: "flex-start",
+                              gap: 12,
+                              padding: "12px 16px",
+                              borderRadius: "12px",
+                              border: isSelected ? "1.5px solid var(--pf-accent, #6366f1)" : "1px solid #e2e8f0",
+                              background: isSelected ? "var(--pf-accent-light, rgba(99, 102, 241, 0.04))" : "#ffffff",
+                              cursor: "pointer",
+                              transition: "all 0.15s ease",
+                            }}
+                          >
+                            <input
+                              type="radio"
+                              name="retentionPolicy"
+                              checked={isSelected}
+                              onChange={() => {}}
+                              style={{ marginTop: 3, accentColor: "var(--pf-accent, #6366f1)" }}
+                            />
+                            <div>
+                              <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                                {policy.title}
+                              </div>
+                              <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                                {policy.desc}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: 16, borderTop: "1px solid #f1f5f9" }}>
+                      <div style={{ fontSize: 12, color: "#64748b" }}>
+                        Need to reclaim storage space immediately?
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handlePurgeNow}
+                        className="pf-btn pf-btn-secondary pf-btn-sm"
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                          fontWeight: 700,
+                          fontSize: 13,
+                        }}
+                      >
+                        <RefreshCw size={14} />
+                        Purge Completed Documents Now
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Export & Device Cache Options */}
+                  <div style={{ padding: 20, borderRadius: "16px", border: "1px solid #e2e8f0", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>Export Orders to CSV</div>
+                      <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                        Download all current and historical order records and totals for accounting and bookkeeping.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleExportCSV}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        padding: "10px 18px",
+                        borderRadius: "10px",
+                        background: "#0f172a",
+                        color: "white",
+                        fontSize: 13,
+                        fontWeight: 600,
+                        border: "none",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Download size={15} />
+                      Download CSV
+                    </button>
+                  </div>
+
+                  <div style={{ padding: 20, borderRadius: "16px", border: "1px solid rgba(239, 68, 68, 0.2)", background: "rgba(239, 68, 68, 0.02)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: "#ef4444" }}>Clear Completed Orders History</div>
+                      <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                        Wipe completed orders from local device storage to reset test orders.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm("Are you sure you want to clear completed order records from local device storage?")) {
+                          try {
+                            localStorage.removeItem("printflow_orders");
+                            localStorage.removeItem("printflow_order_items");
+                            window.location.reload();
+                          } catch {}
+                        }
+                      }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        padding: "10px 18px",
+                        borderRadius: "10px",
+                        background: "#ef4444",
+                        color: "white",
+                        fontSize: 13,
+                        fontWeight: 600,
+                        border: "none",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Trash2 size={15} />
+                      Clear History
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* TAB 8: SUPPORT */}
+          {activeTab === "support" && (
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 24 }}>
+                <HelpCircle size={20} color="#0f172a" />
+                <h2 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                  Support & Help
+                </h2>
+              </div>
+
+              <div style={{ padding: 22, borderRadius: "16px", background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                <div style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", marginBottom: 6 }}>
+                  PrintFlow Support Hub
+                </div>
+                <p style={{ fontSize: 13, color: "#64748b", lineHeight: 1.6, margin: "0 0 16px 0" }}>
+                  Need assistance configuring your Xerox printers, custom rate cards, or UPI payments? The PrintFlow engineering team is here to assist you.
+                </p>
+                <div style={{ display: "flex", gap: 12 }}>
+                  <a
+                    href="mailto:support@aeonslab.com"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "10px 18px",
+                      borderRadius: "10px",
+                      background: "var(--pf-accent, #6366f1)",
+                      color: "white",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      textDecoration: "none",
+                      boxShadow: "0 4px 12px var(--pf-accent-shadow, rgba(99, 102, 241, 0.25))",
+                    }}
+                  >
+                    Email Support
+                  </a>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Standee Modal */}
+      {showStandeeModal && (
+        <CounterStandeeModal
+          customerUrl={customerUrl}
+          onClose={() => setShowStandeeModal(false)}
+        />
+      )}
+    </div>
+  );
+}

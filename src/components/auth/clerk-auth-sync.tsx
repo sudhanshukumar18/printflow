@@ -1,0 +1,89 @@
+"use client";
+
+import { useEffect } from "react";
+import { useUser } from "@clerk/nextjs";
+import { useAuth } from "@/contexts/auth-context";
+import type { UserRole, User } from "@/lib/types";
+import { saveUser, getAllShops, getAllUsers, isUserAdmin } from "@/lib/multi-shop";
+
+export function ClerkAuthSync() {
+  const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+  const isConfigured = Boolean(publishableKey) && !publishableKey?.includes("placeholder");
+
+  if (!isConfigured) {
+    return null;
+  }
+
+  return <ClerkAuthSyncInternal />;
+}
+
+function ClerkAuthSyncInternal() {
+  const { isLoaded, isSignedIn, user: clerkUser } = useUser();
+  const { setExternalUser } = useAuth();
+
+  useEffect(() => {
+    if (!isLoaded || !setExternalUser) return;
+
+    if (isSignedIn && clerkUser) {
+      const email = clerkUser.primaryEmailAddress?.emailAddress || "";
+      const metadataRole = (
+        (clerkUser.publicMetadata?.role as string) ||
+        (clerkUser.unsafeMetadata?.role as string) ||
+        ""
+      ).toLowerCase();
+
+      // Check if user is Admin — STRICTLY only sudhanshu18k@gmail.com
+      const isSoleAdmin = isUserAdmin({
+        id: clerkUser.id,
+        email,
+        fullName: "",
+        role: "PRINT_CENTER_OWNER",
+        createdAt: "",
+        updatedAt: "",
+      });
+
+      let role: UserRole = isSoleAdmin ? "ADMIN" : "PRINT_CENTER_OWNER";
+      if (!isSoleAdmin && metadataRole === "customer") {
+        role = "CUSTOMER";
+      }
+
+      // Check existing shop association (QuickPrint Hub center_001 is linked to sudhanshu18k@gmail.com)
+      const allShops = getAllShops();
+      const existingShop = allShops.find(
+        (s) =>
+          s.ownerId === clerkUser.id ||
+          (s.id === "center_001" && (email.toLowerCase() === "sudhanshu18k@gmail.com" || email.toLowerCase() === "owner@quickprint.com"))
+      );
+
+      const resolvedCenterId = existingShop ? existingShop.id : (role === "PRINT_CENTER_OWNER" ? null : null);
+
+      const activeUser: User = {
+        id: clerkUser.id,
+        fullName: clerkUser.fullName || clerkUser.firstName || clerkUser.username || "sudhanshu kumar",
+        email: email || "owner@quickprint.com",
+        phone: clerkUser.primaryPhoneNumber?.phoneNumber || "",
+        role,
+        printCenterId: resolvedCenterId,
+        avatarUrl: clerkUser.imageUrl || undefined,
+        createdAt: clerkUser.createdAt ? new Date(clerkUser.createdAt).toISOString() : new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      // Register or update in platform user registry
+      saveUser(activeUser);
+      setExternalUser(activeUser);
+    } else if (isLoaded && !isSignedIn) {
+      // If we are on customer link (?store= or ?shop=), preserve guest customer state
+      const isCustomer = typeof window !== "undefined" && (
+        window.location.search.includes("store=") ||
+        window.location.search.includes("shop=") ||
+        window.location.search.includes("mode=customer")
+      );
+      if (!isCustomer) {
+        setExternalUser(null);
+      }
+    }
+  }, [isLoaded, isSignedIn, clerkUser, setExternalUser]);
+
+  return null;
+}
