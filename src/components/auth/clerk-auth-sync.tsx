@@ -5,6 +5,7 @@ import { useUser } from "@clerk/nextjs";
 import { useAuth } from "@/contexts/auth-context";
 import type { UserRole, User } from "@/lib/types";
 import { saveUser, getAllShops, getAllUsers, isUserAdmin } from "@/lib/multi-shop";
+import { saveUserToDB } from "@/lib/db-service";
 
 export function ClerkAuthSync() {
   const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
@@ -69,7 +70,8 @@ function ClerkAuthSyncInternal() {
         updatedAt: new Date().toISOString(),
       };
 
-      // Register or update in platform user registry
+      // Register or update in platform user registry (Firestore + local)
+      saveUserToDB(activeUser).catch((err) => console.error("Firestore user sync error:", err));
       saveUser(activeUser);
       setExternalUser(activeUser);
     } else if (isLoaded && !isSignedIn) {

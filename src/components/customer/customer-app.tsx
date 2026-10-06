@@ -10,6 +10,7 @@ import { UploadFlow } from "./upload/upload-flow";
 import { CustomerProfile } from "./profile/customer-profile";
 import { NotificationsPanel } from "../notifications/notifications-panel";
 import { getShopBySlug, getAllShops } from "@/lib/multi-shop";
+import { getShopBySlugFromDB, getAllShopsFromDB, purgeLegacyDemoData } from "@/lib/db-service";
 import type { PrintCenter } from "@/lib/types";
 
 type Tab = "home" | "orders" | "upload" | "profile";
@@ -23,10 +24,23 @@ export function CustomerApp() {
   const [currentShop, setCurrentShop] = useState<PrintCenter | null>(null);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
+    if (typeof window === "undefined") return;
+
+    const resolveShop = async () => {
+      purgeLegacyDemoData();
       const params = new URLSearchParams(window.location.search);
       const storeSlug = params.get("store") || params.get("shop");
+
       if (storeSlug) {
+        try {
+          const dbShop = await getShopBySlugFromDB(storeSlug);
+          if (dbShop) {
+            setCurrentShop(dbShop);
+            localStorage.setItem("printflow_target_center_id", dbShop.id);
+            return;
+          }
+        } catch {}
+
         const found = getShopBySlug(storeSlug);
         if (found) {
           setCurrentShop(found);
@@ -34,14 +48,27 @@ export function CustomerApp() {
           return;
         }
       }
-      // Fallback to first active shop or saved
+
+      // Fallback to first real shop from database or local
+      try {
+        const allDb = await getAllShopsFromDB();
+        const primary = allDb.find((s) => s.id === "center_001") || allDb[0];
+        if (primary) {
+          setCurrentShop(primary);
+          localStorage.setItem("printflow_target_center_id", primary.id);
+          return;
+        }
+      } catch {}
+
       const all = getAllShops();
       const defaultShop = all.find((s) => s.id === "center_001") || all[0];
       if (defaultShop) {
         setCurrentShop(defaultShop);
         localStorage.setItem("printflow_target_center_id", defaultShop.id);
       }
-    }
+    };
+
+    resolveShop();
   }, []);
 
   const unreadCount = user ? getUnreadCount(user.id) : 0;

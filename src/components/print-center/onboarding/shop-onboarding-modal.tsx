@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { Store, Globe, Phone, MapPin, Sparkles, CheckCircle2, QrCode, ArrowRight, X } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { saveShop, slugify, getAllShops } from "@/lib/multi-shop";
+import { saveShopToDB } from "@/lib/db-service";
 import type { PrintCenter } from "@/lib/types";
 
 interface ShopOnboardingModalProps {
@@ -45,7 +46,7 @@ export function ShopOnboardingModal({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!shopName.trim() || !slug.trim()) return;
 
@@ -68,7 +69,8 @@ export function ShopOnboardingModal({
       updatedAt: new Date().toISOString(),
     };
 
-    // Save to multi-shop registry
+    // Save to Firestore cloud database and local repository
+    await saveShopToDB(newShop);
     const saved = saveShop(newShop);
 
     // Save as active shop info for owner

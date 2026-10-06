@@ -17,16 +17,6 @@ import type {
 // ── Default Users (clean templates) ──
 export const DEMO_USERS: User[] = [
   {
-    id: "customer_guest",
-    fullName: "Guest Customer",
-    email: "customer@printflow.com",
-    phone: "",
-    role: "CUSTOMER",
-    printCenterId: null,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
     id: "owner_admin",
     fullName: "sudhanshu kumar",
     email: "sudhanshu18k@gmail.com",

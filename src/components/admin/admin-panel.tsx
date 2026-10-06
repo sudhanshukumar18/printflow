@@ -16,6 +16,11 @@ import {
   getAllUsers, saveUser, deleteUser, updateUserRole,
   getPlatformMetrics, slugify
 } from "@/lib/multi-shop";
+import {
+  getAllUsersFromDB, saveUserToDB, deleteUserFromDB, updateUserRoleInDB,
+  getAllShopsFromDB, saveShopToDB, deleteShopFromDB, updateShopStatusInDB,
+  purgeLegacyDemoData,
+} from "@/lib/db-service";
 import { formatCurrency, formatRelativeTime } from "@/lib/utils";
 
 type AdminTab = "users" | "shops" | "orders";
@@ -46,16 +51,26 @@ export function AdminPanel() {
   const [newUserRole, setNewUserRole] = useState<UserRole>("PRINT_CENTER_OWNER");
   const [newUserShopName, setNewUserShopName] = useState("");
 
-  // Reload data from local repository
-  const reloadData = () => {
-    setUsersList(getAllUsers());
-    setShopsList(getAllShops());
+  // Reload data from Firestore cloud database
+  const reloadData = async () => {
+    purgeLegacyDemoData();
+    try {
+      const [dbUsers, dbShops] = await Promise.all([
+        getAllUsersFromDB(),
+        getAllShopsFromDB(),
+      ]);
+      setUsersList(dbUsers.length > 0 ? dbUsers : getAllUsers());
+      setShopsList(dbShops.length > 0 ? dbShops : getAllShops());
+    } catch {
+      setUsersList(getAllUsers());
+      setShopsList(getAllShops());
+    }
   };
 
   useEffect(() => {
     reloadData();
-    const handleUsersUpdate = () => setUsersList(getAllUsers());
-    const handleShopsUpdate = () => setShopsList(getAllShops());
+    const handleUsersUpdate = () => reloadData();
+    const handleShopsUpdate = () => reloadData();
 
     window.addEventListener("printflow:users-updated", handleUsersUpdate);
     window.addEventListener("printflow:shops-updated", handleShopsUpdate);
@@ -102,40 +117,46 @@ export function AdminPanel() {
     });
   }, [shopsList, shopSearch]);
 
-  // Handle User Deletion
-  const confirmDeleteUser = () => {
+  // Handle User Deletion (Firestore + local)
+  const confirmDeleteUser = async () => {
     if (!userToDelete) return;
+    await deleteUserFromDB(userToDelete.id);
     deleteUser(userToDelete.id);
     showToast(`Deleted user account: ${userToDelete.fullName}`);
     setUserToDelete(null);
     reloadData();
   };
 
-  // Handle Shop Deletion
-  const confirmDeleteShop = () => {
+  // Handle Shop Deletion (Firestore + local)
+  const confirmDeleteShop = async () => {
     if (!shopToDelete) return;
+    await deleteShopFromDB(shopToDelete.id);
     deleteShop(shopToDelete.id);
     showToast(`Deleted Xerox center: ${shopToDelete.name}`);
     setShopToDelete(null);
     reloadData();
   };
 
-  // Handle Role Change
-  const handleChangeRole = (userId: string, newRole: UserRole) => {
+  // Handle Role Change (Firestore + local)
+  const handleChangeRole = async (userId: string, newRole: UserRole) => {
+    await updateUserRoleInDB(userId, newRole);
     updateUserRole(userId, newRole);
     showToast(`Updated user role to ${newRole}`);
     reloadData();
   };
 
-  // Handle Shop Status Toggle
-  const handleToggleShopStatus = (shopId: string) => {
+  // Handle Shop Status Toggle (Firestore + local)
+  const handleToggleShopStatus = async (shopId: string) => {
     const newStatus = toggleShopStatus(shopId);
+    if (newStatus) {
+      await updateShopStatusInDB(shopId, newStatus);
+    }
     showToast(`Shop status updated to ${newStatus}`);
     reloadData();
   };
 
-  // Handle Create User
-  const handleCreateUser = (e: React.FormEvent) => {
+  // Handle Create User (Firestore + local)
+  const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUserName.trim() || !newUserEmail.trim()) return;
 
@@ -155,6 +176,7 @@ export function AdminPanel() {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
+      await saveShopToDB(newShop);
       saveShop(newShop);
       assignedShopId = newShop.id;
     }
@@ -170,6 +192,7 @@ export function AdminPanel() {
       updatedAt: new Date().toISOString(),
     };
 
+    await saveUserToDB(newUser);
     saveUser(newUser);
     showToast(`Created new user: ${newUser.fullName} (${newUser.role})`);
     setNewUserName("");

@@ -19,6 +19,12 @@ import type {
 } from "@/lib/types";
 import { ORDER_STATUS_TRANSITIONS, ORDER_STATUS_LABELS } from "@/lib/types";
 import { generateOrderNumber } from "@/lib/utils";
+import {
+  saveOrderToDB,
+  updateOrderStatusInDB,
+  subscribeToAllOrders,
+  getAllOrdersFromDB,
+} from "@/lib/db-service";
 
 interface OrderStoreContextType {
   // Orders
@@ -176,6 +182,23 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
   }, [notifications]);
 
 
+  // Real-time Cloud Firestore synchronization
+  useEffect(() => {
+    getAllOrdersFromDB().then((dbOrders) => {
+      if (dbOrders && dbOrders.length > 0) {
+        setOrders(dbOrders);
+      }
+    });
+
+    const unsubscribe = subscribeToAllOrders((dbOrders) => {
+      if (dbOrders) {
+        setOrders(dbOrders);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
   // ── Orders ──
   const getOrderById = useCallback((id: string) => orders.find((o) => o.id === id), [orders]);
 
@@ -216,6 +239,11 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
 
       setOrders((prev) => [newOrder, ...prev]);
       setOrderItems((prev) => [...newItems, ...prev]);
+
+      // Persist to Cloud Firestore database
+      saveOrderToDB(newOrder, newItems).catch((err) =>
+        console.error("Firestore order persistence error:", err)
+      );
 
       // Create notification
       const notif: Notification = {
@@ -281,6 +309,11 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
             ? { ...o, status: newStatus, ...timestamps }
             : o
         )
+      );
+
+      // Persist to Cloud Firestore database
+      updateOrderStatusInDB(orderId, newStatus).catch((err) =>
+        console.error("Firestore order status update error:", err)
       );
 
       if (documentRetentionPolicy === "immediate" && (newStatus === "COMPLETED" || newStatus === "CANCELLED")) {
