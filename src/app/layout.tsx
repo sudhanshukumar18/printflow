@@ -5,6 +5,7 @@ import { ClerkAuthSync } from "@/components/auth/clerk-auth-sync";
 import { AuthProvider } from "@/contexts/auth-context";
 import { OrderStoreProvider } from "@/contexts/order-store-context";
 import { ThemeProvider } from "@/components/theme/theme-provider";
+import { ServiceWorkerCleanup } from "@/components/common/service-worker-cleanup";
 
 export const metadata: Metadata = {
   title: "PrintFlow — Print Without the Queue",
@@ -29,6 +30,7 @@ export default function RootLayout({
           <ClerkProviderWrapper>
             <AuthProvider>
               <ClerkAuthSync />
+              <ServiceWorkerCleanup />
               <OrderStoreProvider>
 
             {/* Background Blobs */}
