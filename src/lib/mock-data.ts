@@ -18,8 +18,8 @@ import type {
 export const DEMO_USERS: User[] = [
   {
     id: "owner_admin",
-    fullName: "sudhanshu kumar",
-    email: "sudhanshu18k@gmail.com",
+    fullName: "AeonsLab",
+    email: "aeonslab@gmail.com",
     phone: "+91 98765 12345",
     role: "ADMIN",
     printCenterId: "center_001",

@@ -58,7 +58,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
     } catch {}
     return clerkUser?.fullName || clerkUser?.firstName || authUser?.fullName || "sudhanshu kumar";
   });
-  const emailAddress = clerkUser?.primaryEmailAddress?.emailAddress || authUser?.email || "sudhanshu18k@gmail.com";
+  const emailAddress = clerkUser?.primaryEmailAddress?.emailAddress || authUser?.email || "aeonslab@gmail.com";
   const [phoneNumber, setPhoneNumber] = useState("+91 98765 43210");
 
   // Shop Business details

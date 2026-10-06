@@ -48,20 +48,20 @@ function ClerkAuthSyncInternal() {
         role = "CUSTOMER";
       }
 
-      // Check existing shop association (QuickPrint Hub center_001 is linked to sudhanshu18k@gmail.com)
+      // Check existing shop association (QuickPrint Hub center_001 is linked to aeonslab@gmail.com)
       const allShops = getAllShops();
       const existingShop = allShops.find(
         (s) =>
           s.ownerId === clerkUser.id ||
-          (s.id === "center_001" && (email.toLowerCase() === "sudhanshu18k@gmail.com" || email.toLowerCase() === "owner@quickprint.com"))
+          (s.id === "center_001" && (email.toLowerCase() === "aeonslab@gmail.com" || email.toLowerCase() === "owner@quickprint.com"))
       );
 
       const resolvedCenterId = existingShop ? existingShop.id : (role === "PRINT_CENTER_OWNER" ? null : null);
 
       const activeUser: User = {
         id: clerkUser.id,
-        fullName: clerkUser.fullName || clerkUser.firstName || clerkUser.username || "sudhanshu kumar",
-        email: email || "owner@quickprint.com",
+        fullName: clerkUser.fullName || clerkUser.firstName || clerkUser.username || (email.toLowerCase() === "aeonslab@gmail.com" ? "AeonsLab" : "Shop Owner"),
+        email: email || "aeonslab@gmail.com",
         phone: clerkUser.primaryPhoneNumber?.phoneNumber || "",
         role,
         printCenterId: resolvedCenterId,

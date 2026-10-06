@@ -22,12 +22,12 @@ export const DEFAULT_SHOPS: PrintCenter[] = [
   },
 ];
 
-export const SOLE_ADMIN_EMAIL = "sudhanshu18k@gmail.com";
+export const SOLE_ADMIN_EMAIL = "aeonslab@gmail.com";
 
 export const DEFAULT_ALL_USERS: User[] = [
   {
     id: "admin_super",
-    fullName: "sudhanshu kumar",
+    fullName: "AeonsLab",
     email: SOLE_ADMIN_EMAIL,
     phone: "+91 98765 12345",
     role: "ADMIN",
@@ -52,7 +52,7 @@ export function slugify(text: string): string {
     .replace(/-+$/, "");
 }
 
-// ── Check Admin Privileges: ONLY sudhanshu18k@gmail.com is Admin ──
+// ── Check Admin Privileges: ONLY aeonslab@gmail.com is Admin ──
 export function isUserAdmin(user: User | null | undefined): boolean {
   if (!user || !user.email) return false;
   return user.email.trim().toLowerCase() === SOLE_ADMIN_EMAIL.toLowerCase();
