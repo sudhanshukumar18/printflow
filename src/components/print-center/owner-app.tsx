@@ -5,10 +5,11 @@ import Link from "next/link";
 import {
   LayoutDashboard, Printer, Layers, BarChart3,
   Settings, Bell, LogOut, User, Store, Menu, X,
-  ShieldCheck
+  ShieldCheck, AlertTriangle, Lock, ShieldAlert
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
+import { useSubscription } from "@/hooks/use-subscription";
 import { OwnerDashboard } from "./dashboard/owner-dashboard";
 import { OwnerQueue } from "./queue/owner-queue";
 import { OwnerServices } from "./services/owner-services";
@@ -29,11 +30,24 @@ export function OwnerApp() {
   const [settingsSubtab, setSettingsSubtab] = useState<SettingsSubtab>("profile");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [blockedActionToast, setBlockedActionToast] = useState("");
   const { user, isAdmin, switchRole, logout } = useAuth();
   const { orders, getUnreadCount } = useOrderStore();
+  const { status, planName, daysRemaining, isExpired, isTrial, isReadOnly } = useSubscription();
 
   const [shopName, setShopName] = useState("QuickPrint Hub");
   const [showOnboarding, setShowOnboarding] = useState(false);
+
+  // Listen for read-only blocked mutation events
+  useEffect(() => {
+    const handleBlocked = (e: any) => {
+      const action = e?.detail?.action || "This action";
+      setBlockedActionToast(`Subscription Expired: ${action} is blocked in read-only mode. Upgrade plan to perform mutations.`);
+      setTimeout(() => setBlockedActionToast(""), 5000);
+    };
+    window.addEventListener("printflow:subscription-blocked", handleBlocked);
+    return () => window.removeEventListener("printflow:subscription-blocked", handleBlocked);
+  }, []);
 
   // Determine if active user has Admin privileges — strictly sudhanshu18k@gmail.com
   const userIsAdmin = Boolean(user && isUserAdmin(user));
@@ -132,6 +146,83 @@ export function OwnerApp() {
               <div>
                 <div style={{ fontWeight: 800, fontSize: 17, color: "#0f172a" }}>
                   {shopName}
+                </div>
+                {/* Subscription Badge in Sidebar */}
+                <div style={{ marginTop: 4 }}>
+                  {isTrial && (
+                    <span
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 800,
+                        padding: "2px 8px",
+                        borderRadius: "100px",
+                        background: "#e0f2fe",
+                        color: "#0369a1",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                        letterSpacing: "0.04em",
+                      }}
+                    >
+                      <span>✨ 7D TRIAL</span>
+                      <span>({daysRemaining}d left)</span>
+                    </span>
+                  )}
+                  {status === "ACTIVE" && (
+                    <span
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 800,
+                        padding: "2px 8px",
+                        borderRadius: "100px",
+                        background: "#dcfce7",
+                        color: "#15803d",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                        letterSpacing: "0.04em",
+                      }}
+                    >
+                      <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#16a34a" }} />
+                      ACTIVE PLAN
+                    </span>
+                  )}
+                  {status === "MANUAL" && (
+                    <span
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 800,
+                        padding: "2px 8px",
+                        borderRadius: "100px",
+                        background: "#ccfbf1",
+                        color: "#0f766e",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        letterSpacing: "0.04em",
+                      }}
+                    >
+                      VIP ACCESS
+                    </span>
+                  )}
+                  {isExpired && (
+                    <span
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 800,
+                        padding: "2px 8px",
+                        borderRadius: "100px",
+                        background: "#fee2e2",
+                        color: "#b91c1c",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                        letterSpacing: "0.04em",
+                      }}
+                    >
+                      <Lock size={10} />
+                      EXPIRED (READ-ONLY)
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -295,8 +386,92 @@ export function OwnerApp() {
         />
       )}
 
-      {/* 7-Day Free Trial Notice Banner */}
-      {user?.subscriptionStatus === "TRIAL" && (
+      {/* Blocked Action Alert Toast in Read-Only Mode */}
+      {blockedActionToast && (
+        <div
+          className="pf-animate-in"
+          style={{
+            position: "fixed",
+            top: 24,
+            right: 24,
+            zIndex: 99999,
+            background: "#fee2e2",
+            border: "1.5px solid #ef4444",
+            borderRadius: "14px",
+            padding: "14px 20px",
+            color: "#991b1b",
+            fontSize: 13,
+            fontWeight: 700,
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            boxShadow: "0 10px 25px -5px rgba(239, 68, 68, 0.25)",
+            maxWidth: 440,
+          }}
+        >
+          <ShieldAlert size={20} color="#dc2626" style={{ flexShrink: 0 }} />
+          <span>{blockedActionToast}</span>
+        </div>
+      )}
+
+      {/* Top Expiration / Trial Banner */}
+      {isExpired ? (
+        <div
+          style={{
+            background: "linear-gradient(90deg, #fef2f2 0%, #fff1f2 100%)",
+            borderBottom: "1.5px solid #fecaca",
+            padding: "12px 24px",
+            fontSize: 13,
+            color: "#991b1b",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 14,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span
+              style={{
+                padding: "3px 10px",
+                borderRadius: "6px",
+                background: "#fee2e2",
+                color: "#b91c1c",
+                fontWeight: 900,
+                fontSize: 11,
+                letterSpacing: "0.05em",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+              }}
+            >
+              <Lock size={12} />
+              TRIAL EXPIRED • READ-ONLY MODE
+            </span>
+            <span style={{ fontWeight: 600 }}>
+              Your 7-day free trial has expired. You can view all past orders, but mutations (accepting/printing jobs, changing services) are locked.
+            </span>
+          </div>
+
+          <Link
+            href="/admin"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "6px 14px",
+              borderRadius: "8px",
+              background: "#b91c1c",
+              color: "#ffffff",
+              fontSize: 12,
+              fontWeight: 800,
+              textDecoration: "none",
+            }}
+          >
+            <span>Activate Plan / Contact Admin</span>
+          </Link>
+        </div>
+      ) : isTrial ? (
         <div
           style={{
             background: "linear-gradient(90deg, #eff6ff 0%, #ecfdf5 100%)",
@@ -326,14 +501,14 @@ export function OwnerApp() {
               7-DAY FREE TRIAL
             </span>
             <span style={{ fontWeight: 600 }}>
-              Enjoy full Xerox platform features — {getDaysRemaining(user.trialEndsAt || user.subscriptionEndsAt)} days remaining on your trial.
+              Enjoy full Xerox platform features — {daysRemaining} days remaining on your trial.
             </span>
           </div>
           <span style={{ fontSize: 12, color: "#059669", fontWeight: 700 }}>
-            Plan: {user.subscriptionPlanName || "Starter Trial"}
+            Plan: {planName}
           </span>
         </div>
-      )}
+      ) : null}
 
       {/* Main Content Area */}
       <main className="pf-container-wide" style={{ paddingTop: 20 }}>

@@ -6,10 +6,12 @@ import {
   Sparkles, Sliders, ToggleLeft, ToggleRight, CheckCircle2, AlertCircle
 } from "lucide-react";
 import { DEMO_PRICING_RULES, DEMO_SERVICES } from "@/lib/mock-data";
+import { useSubscription } from "@/hooks/use-subscription";
 import type { PricingRule, Service } from "@/lib/types";
 import { formatCurrency } from "@/lib/utils";
 
 export function OwnerServices() {
+  const { isReadOnly, checkCanMutate } = useSubscription();
   const [pricingRules, setPricingRules] = useState<PricingRule[]>(DEMO_PRICING_RULES);
   const [services, setServices] = useState<Service[]>(DEMO_SERVICES);
   const [hasChanges, setHasChanges] = useState(false);
@@ -39,6 +41,7 @@ export function OwnerServices() {
   const [testServiceId, setTestServiceId] = useState<string>("svc_1"); // Spiral binding
 
   const handlePriceRuleChange = (id: string, newPrice: number) => {
+    if (!checkCanMutate("Modifying pricing rules")) return;
     setPricingRules((prev) =>
       prev.map((r) => (r.id === id ? { ...r, price: newPrice } : r))
     );
@@ -46,6 +49,7 @@ export function OwnerServices() {
   };
 
   const handlePriceRuleToggle = (id: string) => {
+    if (!checkCanMutate("Toggling pricing rules")) return;
     setPricingRules((prev) =>
       prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r))
     );
@@ -53,6 +57,7 @@ export function OwnerServices() {
   };
 
   const handleServicePriceChange = (id: string, newPrice: number) => {
+    if (!checkCanMutate("Modifying service rates")) return;
     setServices((prev) =>
       prev.map((s) => (s.id === id ? { ...s, price: newPrice } : s))
     );
@@ -60,6 +65,7 @@ export function OwnerServices() {
   };
 
   const handleServiceToggle = (id: string) => {
+    if (!checkCanMutate("Toggling services")) return;
     setServices((prev) =>
       prev.map((s) => (s.id === id ? { ...s, active: !s.active } : s))
     );
@@ -67,6 +73,7 @@ export function OwnerServices() {
   };
 
   const handleSaveAll = () => {
+    if (!checkCanMutate("Saving pricing configuration")) return;
     try {
       localStorage.setItem("printflow_pricing_rules", JSON.stringify(pricingRules));
       localStorage.setItem("printflow_services", JSON.stringify(services));
@@ -76,8 +83,8 @@ export function OwnerServices() {
     setTimeout(() => setSaveSuccess(false), 2500);
   };
 
-
   const handleResetDefaults = () => {
+    if (!checkCanMutate("Resetting pricing defaults")) return;
     setPricingRules(DEMO_PRICING_RULES);
     setServices(DEMO_SERVICES);
     setHasChanges(false);
@@ -85,6 +92,7 @@ export function OwnerServices() {
 
   const handleAddService = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!checkCanMutate("Adding a new service")) return;
     if (!newServiceName.trim() || !newServicePrice) return;
 
     const newSvc: Service = {
@@ -131,6 +139,23 @@ export function OwnerServices() {
         </div>
 
         <div style={{ display: "flex", gap: 8 }}>
+          {isReadOnly && (
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "6px 12px",
+                borderRadius: "8px",
+                background: "#fee2e2",
+                color: "#991b1b",
+                fontSize: 12,
+                fontWeight: 700,
+              }}
+            >
+              <AlertCircle size={14} /> Read-Only Mode
+            </span>
+          )}
           {hasChanges && (
             <button
               onClick={handleResetDefaults}

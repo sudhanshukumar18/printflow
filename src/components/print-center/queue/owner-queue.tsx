@@ -6,6 +6,7 @@ import {
   ArrowRight, Check, XCircle, FileText, Filter
 } from "lucide-react";
 import { useOrderStore } from "@/contexts/order-store-context";
+import { useSubscription } from "@/hooks/use-subscription";
 import { formatCurrency, formatRelativeTime } from "@/lib/utils";
 import type { OrderStatus, PrintOrder } from "@/lib/types";
 import { ORDER_STATUS_LABELS, ORDER_STATUS_TRANSITIONS } from "@/lib/types";
@@ -19,6 +20,7 @@ interface OwnerQueueProps {
 
 export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
   const { orders, getOrderItems, updateOrderStatus } = useOrderStore();
+  const { isReadOnly, checkCanMutate } = useSubscription();
   const [activeTab, setActiveTab] = useState<QueueTab>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [inspectingOrder, setInspectingOrder] = useState<PrintOrder | null>(null);
@@ -60,6 +62,7 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
   }, [orders]);
 
   const handleQuickAdvance = (order: PrintOrder) => {
+    if (!checkCanMutate("Advancing order status")) return;
     const transitions = ORDER_STATUS_TRANSITIONS[order.status];
     if (transitions && transitions.length > 0) {
       // Pick first non-cancelled status
@@ -349,7 +352,11 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
           order={inspectingOrder}
           items={getOrderItems(inspectingOrder.id)}
           onClose={() => setInspectingOrder(null)}
-          onUpdateStatus={updateOrderStatus}
+          onUpdateStatus={(orderId, status) => {
+            if (!checkCanMutate("Updating order status")) return;
+            updateOrderStatus(orderId, status);
+          }}
+          isReadOnly={isReadOnly}
         />
       )}
     </div>

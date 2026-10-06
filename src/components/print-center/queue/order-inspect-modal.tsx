@@ -16,6 +16,7 @@ interface OrderInspectModalProps {
   items: OrderItem[];
   onClose: () => void;
   onUpdateStatus: (orderId: string, status: OrderStatus) => void;
+  isReadOnly?: boolean;
 }
 
 export function OrderInspectModal({
@@ -23,6 +24,7 @@ export function OrderInspectModal({
   items,
   onClose,
   onUpdateStatus,
+  isReadOnly = false,
 }: OrderInspectModalProps) {
   const { purgeOrderDocuments } = useOrderStore();
   const [copied, setCopied] = useState(false);
@@ -335,28 +337,47 @@ ${items
             )}
           </div>
 
-          {/* Quick status progress actions */}
-          <div style={{ display: "flex", gap: 8 }}>
-            {nextStatuses.map((st) => (
-              <button
-                key={st}
-                onClick={() => {
-                  onUpdateStatus(order.id, st);
-                  onClose();
-                }}
-                className={`pf-btn ${
-                  st === "READY"
-                    ? "pf-btn-success"
-                    : st === "CANCELLED"
-                    ? "pf-btn-danger"
-                    : "pf-btn-primary"
-                }`}
-              >
-                Advance to {ORDER_STATUS_LABELS[st]}
-                <ArrowRight size={15} />
-              </button>
-            ))}
-          </div>
+          {/* Quick status progress actions or read-only badge */}
+          {isReadOnly ? (
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "8px 14px",
+                borderRadius: "8px",
+                background: "#fee2e2",
+                color: "#991b1b",
+                fontSize: 12,
+                fontWeight: 700,
+              }}
+            >
+              <AlertCircle size={14} />
+              <span>Order actions locked (Trial Expired)</span>
+            </div>
+          ) : (
+            <div style={{ display: "flex", gap: 8 }}>
+              {nextStatuses.map((st) => (
+                <button
+                  key={st}
+                  onClick={() => {
+                    onUpdateStatus(order.id, st);
+                    onClose();
+                  }}
+                  className={`pf-btn ${
+                    st === "READY"
+                      ? "pf-btn-success"
+                      : st === "CANCELLED"
+                      ? "pf-btn-danger"
+                      : "pf-btn-primary"
+                  }`}
+                >
+                  Advance to {ORDER_STATUS_LABELS[st]}
+                  <ArrowRight size={15} />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
