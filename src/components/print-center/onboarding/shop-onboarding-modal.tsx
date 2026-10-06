@@ -5,6 +5,7 @@ import { Store, Globe, Phone, MapPin, Sparkles, CheckCircle2, QrCode, ArrowRight
 import { useAuth } from "@/contexts/auth-context";
 import { saveShop, slugify, getAllShops } from "@/lib/multi-shop";
 import { saveShopToDB } from "@/lib/db-service";
+import { calculateTrialExpiry } from "@/lib/subscription";
 import type { PrintCenter } from "@/lib/types";
 
 interface ShopOnboardingModalProps {
@@ -65,6 +66,11 @@ export function ShopOnboardingModal({
       phone: phone.trim() || "+91 98765 00000",
       upiId: upiId.trim() || `${cleanSlug}@upi`,
       status: "ACTIVE",
+      subscriptionStatus: "TRIAL",
+      subscriptionPlanId: "plan_trial_7d",
+      subscriptionPlanName: "7-Day Free Starter Trial",
+      trialEndsAt: calculateTrialExpiry(7),
+      subscriptionEndsAt: calculateTrialExpiry(7),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };

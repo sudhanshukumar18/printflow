@@ -18,6 +18,7 @@ import { NotificationsPanel } from "../notifications/notifications-panel";
 import { ClerkOwnerSidebarFooter } from "../auth/clerk-owner-profile";
 import { ShopOnboardingModal } from "./onboarding/shop-onboarding-modal";
 import { getShopForUser, getAllShops, isUserAdmin } from "@/lib/multi-shop";
+import { getDaysRemaining } from "@/lib/subscription";
 import type { PrintCenter } from "@/lib/types";
 
 type OwnerTab = "dashboard" | "queue" | "services" | "analytics" | "settings";
@@ -221,7 +222,7 @@ export function OwnerApp() {
         {/* Sidebar Footer: Clerk user profile & popover menu */}
         <div style={{ padding: "16px 16px 0 16px", borderTop: "1px solid var(--pf-border-subtle)" }}>
           <ClerkOwnerSidebarFooter
-            onNavigateTab={(tab) => {
+            onNavigateTab={(tab: OwnerTab) => {
               if (tab === "settings") setSettingsSubtab("profile");
               setActiveTab(tab);
               setMobileMenuOpen(false);
@@ -292,6 +293,46 @@ export function OwnerApp() {
             setShowOnboarding(false);
           }}
         />
+      )}
+
+      {/* 7-Day Free Trial Notice Banner */}
+      {user?.subscriptionStatus === "TRIAL" && (
+        <div
+          style={{
+            background: "linear-gradient(90deg, #eff6ff 0%, #ecfdf5 100%)",
+            borderBottom: "1px solid #bfdbfe",
+            padding: "9px 24px",
+            fontSize: 13,
+            color: "#1e40af",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 12,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span
+              style={{
+                padding: "2px 8px",
+                borderRadius: "100px",
+                background: "#dbeafe",
+                fontWeight: 800,
+                fontSize: 11,
+                color: "#1d4ed8",
+                letterSpacing: "0.04em",
+              }}
+            >
+              7-DAY FREE TRIAL
+            </span>
+            <span style={{ fontWeight: 600 }}>
+              Enjoy full Xerox platform features — {getDaysRemaining(user.trialEndsAt || user.subscriptionEndsAt)} days remaining on your trial.
+            </span>
+          </div>
+          <span style={{ fontSize: 12, color: "#059669", fontWeight: 700 }}>
+            Plan: {user.subscriptionPlanName || "Starter Trial"}
+          </span>
+        </div>
       )}
 
       {/* Main Content Area */}

@@ -58,6 +58,24 @@ function ClerkAuthSyncInternal() {
 
       const resolvedCenterId = existingShop ? existingShop.id : (role === "PRINT_CENTER_OWNER" ? null : null);
 
+      // Check existing user to preserve subscription or assign 7-Day Free Trial
+      const allUsers = getAllUsers();
+      const existingUser = allUsers.find((u) => u.id === clerkUser.id || u.email.toLowerCase() === email.toLowerCase());
+
+      const trialExpiry = new Date();
+      trialExpiry.setDate(trialExpiry.getDate() + 7);
+
+      const subscriptionStatus =
+        existingUser?.subscriptionStatus || (isSoleAdmin ? "ACTIVE" : "TRIAL");
+      const trialEndsAt =
+        existingUser?.trialEndsAt || (isSoleAdmin ? undefined : trialExpiry.toISOString());
+      const subscriptionEndsAt =
+        existingUser?.subscriptionEndsAt || (isSoleAdmin ? new Date(Date.now() + 3650 * 86400000).toISOString() : trialExpiry.toISOString());
+      const subscriptionPlanId =
+        existingUser?.subscriptionPlanId || (isSoleAdmin ? "admin_unlimited" : "plan_trial_7d");
+      const subscriptionPlanName =
+        existingUser?.subscriptionPlanName || (isSoleAdmin ? "Platform SuperAdmin" : "7-Day Free Starter Trial");
+
       const activeUser: User = {
         id: clerkUser.id,
         fullName: clerkUser.fullName || clerkUser.firstName || clerkUser.username || (email.toLowerCase() === "aeonslab@gmail.com" ? "AeonsLab" : "Shop Owner"),
@@ -66,7 +84,13 @@ function ClerkAuthSyncInternal() {
         role,
         printCenterId: resolvedCenterId,
         avatarUrl: clerkUser.imageUrl || undefined,
-        createdAt: clerkUser.createdAt ? new Date(clerkUser.createdAt).toISOString() : new Date().toISOString(),
+        subscriptionStatus,
+        subscriptionPlanId,
+        subscriptionPlanName,
+        trialEndsAt,
+        subscriptionEndsAt,
+        lastActiveAt: new Date().toISOString(),
+        createdAt: existingUser?.createdAt || (clerkUser.createdAt ? new Date(clerkUser.createdAt).toISOString() : new Date().toISOString()),
         updatedAt: new Date().toISOString(),
       };
 

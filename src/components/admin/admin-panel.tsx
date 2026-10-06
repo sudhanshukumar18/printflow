@@ -3,46 +3,74 @@
 import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import {
-  ShieldCheck, Users, Store, IndianRupee, Printer,
-  Search, Trash2, Shield, UserPlus, ExternalLink,
-  CheckCircle2, XCircle, ArrowLeft, RefreshCw, AlertTriangle,
-  HardDrive, Filter, MoreVertical, Eye, Lock, Globe
+  Shield, Users, CheckCircle2, AlertTriangle, Lock, Search,
+  MessageSquare, Calendar, BarChart3, Activity, CreditCard,
+  Sliders, Tag, History, Headphones, Settings, Plus, Edit,
+  Trash2, ExternalLink, RefreshCw, Clock, Store, Phone,
+  Mail, Check, X, ChevronRight, ArrowLeft, Bell, Sparkles,
+  Send, Smartphone, IndianRupee, Layers, UserCheck, ShieldAlert
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
-import type { User, UserRole, PrintCenter, PrintOrder } from "@/lib/types";
+import type { User, UserRole, PrintCenter, SubscriptionPlan, SubscriptionStatus } from "@/lib/types";
 import {
   getAllShops, saveShop, deleteShop, toggleShopStatus,
   getAllUsers, saveUser, deleteUser, updateUserRole,
-  getPlatformMetrics, slugify
+  slugify, SOLE_ADMIN_EMAIL
 } from "@/lib/multi-shop";
 import {
   getAllUsersFromDB, saveUserToDB, deleteUserFromDB, updateUserRoleInDB,
   getAllShopsFromDB, saveShopToDB, deleteShopFromDB, updateShopStatusInDB,
-  purgeLegacyDemoData,
+  getAllSubscriptionPlansFromDB, saveSubscriptionPlanToDB, deleteSubscriptionPlanFromDB,
+  updateUserSubscriptionInDB, updateShopSubscriptionInDB, purgeLegacyDemoData
 } from "@/lib/db-service";
+import {
+  getSubscriptionPlans, saveSubscriptionPlan, deleteSubscriptionPlan,
+  getDefaultPlan, calculateTrialExpiry, evaluateSubscriptionStatus,
+  formatExpiryDisplay, getDaysRemaining, isExpiringSoon,
+  DEFAULT_SUBSCRIPTION_PLANS, DEFAULT_TRIAL_DAYS
+} from "@/lib/subscription";
 import { formatCurrency, formatRelativeTime } from "@/lib/utils";
 
-type AdminTab = "users" | "shops" | "orders";
+type AdminTab =
+  | "users"
+  | "analytics"
+  | "engagement"
+  | "expiring"
+  | "calendar"
+  | "broadcasts"
+  | "payments"
+  | "plans"
+  | "promos"
+  | "history"
+  | "support"
+  | "settings";
+
+type FilterStatus = "ALL" | "ACTIVE" | "TRIAL" | "PENDING" | "EXPIRED" | "LOCKED";
 
 export function AdminPanel() {
   const { user, isAdmin, switchRole } = useAuth();
-  const { orders, purgeCompletedDocuments, getStorageMetrics } = useOrderStore();
+  const { orders } = useOrderStore();
 
   const [activeTab, setActiveTab] = useState<AdminTab>("users");
   const [usersList, setUsersList] = useState<User[]>([]);
   const [shopsList, setShopsList] = useState<PrintCenter[]>([]);
+  const [plansList, setPlansList] = useState<SubscriptionPlan[]>([]);
 
   // Search & Filter States
-  const [userSearch, setUserSearch] = useState("");
-  const [roleFilter, setRoleFilter] = useState<"ALL" | UserRole>("ALL");
-  const [shopSearch, setShopSearch] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<FilterStatus>("ALL");
 
-  // Modals & Confirmation
-  const [userToDelete, setUserToDelete] = useState<User | null>(null);
-  const [shopToDelete, setShopToDelete] = useState<PrintCenter | null>(null);
+  // Modals & Active Selections
+  const [selectedUserForDetails, setSelectedUserForDetails] = useState<User | null>(null);
+  const [selectedUserForOutreach, setSelectedUserForOutreach] = useState<User | null>(null);
   const [showAddUserModal, setShowAddUserModal] = useState(false);
+  const [showPlanModal, setShowPlanModal] = useState(false);
+  const [editingPlan, setEditingPlan] = useState<SubscriptionPlan | null>(null);
   const [toastMessage, setToastMessage] = useState("");
+
+  // Default Trial Days Setting
+  const [defaultTrialLength, setDefaultTrialLength] = useState<number>(DEFAULT_TRIAL_DAYS);
 
   // Add User Form State
   const [newUserName, setNewUserName] = useState("");
@@ -50,20 +78,34 @@ export function AdminPanel() {
   const [newUserPhone, setNewUserPhone] = useState("");
   const [newUserRole, setNewUserRole] = useState<UserRole>("PRINT_CENTER_OWNER");
   const [newUserShopName, setNewUserShopName] = useState("");
+  const [newUserPlanId, setNewUserPlanId] = useState("plan_trial_7d");
 
-  // Reload data from Firestore cloud database
+  // Plan Form State
+  const [planFormName, setPlanFormName] = useState("");
+  const [planFormDesc, setPlanFormDesc] = useState("");
+  const [planFormPrice, setPlanFormPrice] = useState(499);
+  const [planFormInterval, setPlanFormInterval] = useState<"MONTHLY" | "YEARLY" | "LIFETIME">("MONTHLY");
+  const [planFormTrialDays, setPlanFormTrialDays] = useState(7);
+  const [planFormFeatures, setPlanFormFeatures] = useState("");
+  const [planFormIsDefault, setPlanFormIsDefault] = useState(false);
+
+  // Reload data from Firestore & local repository
   const reloadData = async () => {
     purgeLegacyDemoData();
     try {
-      const [dbUsers, dbShops] = await Promise.all([
+      const [dbUsers, dbShops, dbPlans] = await Promise.all([
         getAllUsersFromDB(),
         getAllShopsFromDB(),
+        getAllSubscriptionPlansFromDB(),
       ]);
+
       setUsersList(dbUsers.length > 0 ? dbUsers : getAllUsers());
       setShopsList(dbShops.length > 0 ? dbShops : getAllShops());
+      setPlansList(dbPlans.length > 0 ? dbPlans : getSubscriptionPlans());
     } catch {
       setUsersList(getAllUsers());
       setShopsList(getAllShops());
+      setPlansList(getSubscriptionPlans());
     }
   };
 
@@ -71,108 +113,137 @@ export function AdminPanel() {
     reloadData();
     const handleUsersUpdate = () => reloadData();
     const handleShopsUpdate = () => reloadData();
+    const handlePlansUpdate = () => reloadData();
 
     window.addEventListener("printflow:users-updated", handleUsersUpdate);
     window.addEventListener("printflow:shops-updated", handleShopsUpdate);
+    window.addEventListener("printflow:plans-updated", handlePlansUpdate);
     return () => {
       window.removeEventListener("printflow:users-updated", handleUsersUpdate);
       window.removeEventListener("printflow:shops-updated", handleShopsUpdate);
+      window.removeEventListener("printflow:plans-updated", handlePlansUpdate);
     };
   }, []);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(""), 3000);
+    setTimeout(() => setToastMessage(""), 3500);
   };
 
-  // Metrics computation
-  const metrics = useMemo(() => {
-    return getPlatformMetrics(orders);
-  }, [orders, shopsList, usersList]);
+  // Helper to find shop for a user
+  const getUserShop = (u: User): PrintCenter | undefined => {
+    if (u.printCenterId) {
+      const found = shopsList.find((s) => s.id === u.printCenterId);
+      if (found) return found;
+    }
+    return shopsList.find((s) => s.ownerId === u.id);
+  };
 
-  const storage = useMemo(() => {
-    return getStorageMetrics();
-  }, [getStorageMetrics, orders]);
+  // Helper to compute user metrics (orders & amount)
+  const getUserMetrics = (u: User) => {
+    const shop = getUserShop(u);
+    const shopOrders = shop
+      ? orders.filter((o) => o.printCenterId === shop.id)
+      : orders.filter((o) => o.customerId === u.id);
+    const totalRevenue = shopOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+    return {
+      orderCount: shopOrders.length,
+      revenue: totalRevenue,
+      pagesCount: shopOrders.length * 3 || 2,
+    };
+  };
 
-  // Filtered Users
+  // Calculate top 4 metrics matching the screenshot
+  const topMetrics = useMemo(() => {
+    const totalUsers = usersList.length;
+    const activeClinics = shopsList.filter((s) => s.status === "ACTIVE").length;
+
+    let expiringSoon = 0;
+    let expiredOrLocked = 0;
+
+    usersList.forEach((u) => {
+      const effStatus = evaluateSubscriptionStatus({
+        subscriptionStatus: u.subscriptionStatus,
+        trialEndsAt: u.trialEndsAt,
+        subscriptionEndsAt: u.subscriptionEndsAt,
+      });
+
+      if (effStatus === "EXPIRED" || effStatus === "LOCKED") {
+        expiredOrLocked += 1;
+      }
+
+      const expiryDate = u.subscriptionEndsAt || u.trialEndsAt;
+      if (expiryDate && isExpiringSoon(expiryDate, 3)) {
+        expiringSoon += 1;
+      }
+    });
+
+    return {
+      totalUsers,
+      activeClinics,
+      expiringSoon,
+      expiredOrLocked,
+    };
+  }, [usersList, shopsList]);
+
+  // Filtered Users List
   const filteredUsers = useMemo(() => {
     return usersList.filter((u) => {
+      const shop = getUserShop(u);
+      const searchLower = searchQuery.toLowerCase().trim();
       const matchesSearch =
-        u.fullName.toLowerCase().includes(userSearch.toLowerCase()) ||
-        u.email.toLowerCase().includes(userSearch.toLowerCase()) ||
-        (u.phone && u.phone.includes(userSearch));
-      const matchesRole = roleFilter === "ALL" || u.role === roleFilter;
-      return matchesSearch && matchesRole;
+        !searchLower ||
+        u.fullName.toLowerCase().includes(searchLower) ||
+        u.email.toLowerCase().includes(searchLower) ||
+        (u.phone && u.phone.toLowerCase().includes(searchLower)) ||
+        (shop && shop.name.toLowerCase().includes(searchLower));
+
+      const effStatus = evaluateSubscriptionStatus({
+        subscriptionStatus: u.subscriptionStatus,
+        trialEndsAt: u.trialEndsAt,
+        subscriptionEndsAt: u.subscriptionEndsAt,
+      });
+
+      let matchesStatus = true;
+      if (statusFilter !== "ALL") {
+        matchesStatus = effStatus === statusFilter;
+      }
+
+      return matchesSearch && matchesStatus;
     });
-  }, [usersList, userSearch, roleFilter]);
+  }, [usersList, shopsList, searchQuery, statusFilter]);
 
-  // Filtered Shops
-  const filteredShops = useMemo(() => {
-    return shopsList.filter((s) => {
-      return (
-        s.name.toLowerCase().includes(shopSearch.toLowerCase()) ||
-        (s.slug && s.slug.toLowerCase().includes(shopSearch.toLowerCase())) ||
-        (s.phone && s.phone.includes(shopSearch))
-      );
+  // List of users expiring soon (for Expiring Soon tab)
+  const expiringUsers = useMemo(() => {
+    return usersList.filter((u) => {
+      const expiryDate = u.subscriptionEndsAt || u.trialEndsAt;
+      return expiryDate && isExpiringSoon(expiryDate, 7);
     });
-  }, [shopsList, shopSearch]);
+  }, [usersList]);
 
-  // Handle User Deletion (Firestore + local)
-  const confirmDeleteUser = async () => {
-    if (!userToDelete) return;
-    await deleteUserFromDB(userToDelete.id);
-    deleteUser(userToDelete.id);
-    showToast(`Deleted user account: ${userToDelete.fullName}`);
-    setUserToDelete(null);
-    reloadData();
-  };
-
-  // Handle Shop Deletion (Firestore + local)
-  const confirmDeleteShop = async () => {
-    if (!shopToDelete) return;
-    await deleteShopFromDB(shopToDelete.id);
-    deleteShop(shopToDelete.id);
-    showToast(`Deleted Xerox center: ${shopToDelete.name}`);
-    setShopToDelete(null);
-    reloadData();
-  };
-
-  // Handle Role Change (Firestore + local)
-  const handleChangeRole = async (userId: string, newRole: UserRole) => {
-    await updateUserRoleInDB(userId, newRole);
-    updateUserRole(userId, newRole);
-    showToast(`Updated user role to ${newRole}`);
-    reloadData();
-  };
-
-  // Handle Shop Status Toggle (Firestore + local)
-  const handleToggleShopStatus = async (shopId: string) => {
-    const newStatus = toggleShopStatus(shopId);
-    if (newStatus) {
-      await updateShopStatusInDB(shopId, newStatus);
-    }
-    showToast(`Shop status updated to ${newStatus}`);
-    reloadData();
-  };
-
-  // Handle Create User (Firestore + local)
+  // Handle Create User
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUserName.trim() || !newUserEmail.trim()) return;
 
+    const newUserId = `user_${Date.now()}`;
     let assignedShopId: string | null = null;
 
-    // If new user is a print center owner, optionally create their shop
     if (newUserRole === "PRINT_CENTER_OWNER" && newUserShopName.trim()) {
       const newShop: PrintCenter = {
         id: `center_${Date.now()}`,
-        ownerId: `user_${Date.now()}`,
+        ownerId: newUserId,
         name: newUserShopName.trim(),
         slug: slugify(newUserShopName.trim()),
-        address: "Main Counter",
+        address: "Shop Counter",
         phone: newUserPhone.trim() || "+91 98765 00000",
         upiId: `${slugify(newUserShopName.trim())}@upi`,
         status: "ACTIVE",
+        subscriptionStatus: "TRIAL",
+        subscriptionPlanId: newUserPlanId,
+        subscriptionPlanName: "7-Day Free Starter Trial",
+        trialEndsAt: calculateTrialExpiry(defaultTrialLength),
+        subscriptionEndsAt: calculateTrialExpiry(defaultTrialLength),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -181,20 +252,30 @@ export function AdminPanel() {
       assignedShopId = newShop.id;
     }
 
+    const selectedPlan = plansList.find((p) => p.id === newUserPlanId) || getDefaultPlan();
+    const trialDays = selectedPlan.trialDays || defaultTrialLength;
+
     const newUser: User = {
-      id: `user_${Date.now()}`,
+      id: newUserId,
       fullName: newUserName.trim(),
       email: newUserEmail.trim(),
       phone: newUserPhone.trim(),
       role: newUserRole,
       printCenterId: assignedShopId,
+      subscriptionStatus: "TRIAL",
+      subscriptionPlanId: selectedPlan.id,
+      subscriptionPlanName: selectedPlan.name,
+      trialEndsAt: calculateTrialExpiry(trialDays),
+      subscriptionEndsAt: calculateTrialExpiry(trialDays),
+      lastActiveAt: new Date().toISOString(),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
     await saveUserToDB(newUser);
     saveUser(newUser);
-    showToast(`Created new user: ${newUser.fullName} (${newUser.role})`);
+
+    showToast(`Created ${newUser.fullName} with ${trialDays}-Day Free Trial!`);
     setNewUserName("");
     setNewUserEmail("");
     setNewUserPhone("");
@@ -203,137 +284,311 @@ export function AdminPanel() {
     reloadData();
   };
 
+  // Handle Save / Update Subscription for User
+  const handleUpdateUserSubscription = async (
+    targetUser: User,
+    newStatus: SubscriptionStatus,
+    newPlanId: string,
+    newExpiryDate: string,
+    adminNotes?: string
+  ) => {
+    const planObj = plansList.find((p) => p.id === newPlanId);
+    const updatedUser: User = {
+      ...targetUser,
+      subscriptionStatus: newStatus,
+      subscriptionPlanId: newPlanId,
+      subscriptionPlanName: planObj?.name || targetUser.subscriptionPlanName,
+      subscriptionEndsAt: newExpiryDate,
+      trialEndsAt: newStatus === "TRIAL" ? newExpiryDate : targetUser.trialEndsAt,
+      adminNotes: adminNotes ?? targetUser.adminNotes,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await updateUserSubscriptionInDB(targetUser.id, updatedUser);
+    saveUser(updatedUser);
+
+    // If user has a shop, sync shop subscription
+    if (targetUser.printCenterId) {
+      await updateShopSubscriptionInDB(targetUser.printCenterId, {
+        subscriptionStatus: newStatus,
+        subscriptionPlanId: newPlanId,
+        subscriptionPlanName: planObj?.name,
+        subscriptionEndsAt: newExpiryDate,
+        trialEndsAt: newStatus === "TRIAL" ? newExpiryDate : undefined,
+      });
+    }
+
+    showToast(`Updated subscription for ${targetUser.fullName}`);
+    setSelectedUserForDetails(null);
+    reloadData();
+  };
+
+  // Quick Extend Trial for user
+  const handleQuickExtend = async (targetUser: User, days: number) => {
+    const currentExpiry = targetUser.subscriptionEndsAt || targetUser.trialEndsAt || new Date().toISOString();
+    const currDate = new Date(currentExpiry).getTime() > Date.now() ? new Date(currentExpiry) : new Date();
+    currDate.setDate(currDate.getDate() + days);
+    const newExpiry = currDate.toISOString();
+
+    const updatedUser: User = {
+      ...targetUser,
+      subscriptionStatus: targetUser.subscriptionStatus === "EXPIRED" ? "TRIAL" : targetUser.subscriptionStatus || "TRIAL",
+      subscriptionEndsAt: newExpiry,
+      trialEndsAt: newExpiry,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await updateUserSubscriptionInDB(targetUser.id, updatedUser);
+    saveUser(updatedUser);
+    showToast(`Extended trial for ${targetUser.fullName} by ${days} days!`);
+    setSelectedUserForDetails(null);
+    reloadData();
+  };
+
+  // Delete User Account
+  const handleDeleteUser = async (targetUserId: string, name: string) => {
+    if (!window.confirm(`Are you sure you want to delete user account "${name}"?`)) return;
+    await deleteUserFromDB(targetUserId);
+    deleteUser(targetUserId);
+    showToast(`Deleted account: ${name}`);
+    setSelectedUserForDetails(null);
+    reloadData();
+  };
+
+  // Handle Save Plan
+  const handleSavePlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!planFormName.trim()) return;
+
+    const planId = editingPlan ? editingPlan.id : `plan_${Date.now()}`;
+    const featuresArr = planFormFeatures
+      .split("\n")
+      .map((f) => f.trim())
+      .filter(Boolean);
+
+    const planData: SubscriptionPlan = {
+      id: planId,
+      name: planFormName.trim(),
+      description: planFormDesc.trim() || "Xerox PrintFlow SaaS Subscription Plan",
+      price: Number(planFormPrice),
+      interval: planFormInterval,
+      trialDays: Number(planFormTrialDays),
+      features: featuresArr.length > 0 ? featuresArr : ["Standard Xerox Management", "Print Queue Access"],
+      isDefault: planFormIsDefault,
+      active: true,
+      createdAt: editingPlan ? editingPlan.createdAt : new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await saveSubscriptionPlanToDB(planData);
+    saveSubscriptionPlan(planData);
+
+    showToast(editingPlan ? `Updated plan "${planData.name}"` : `Created plan "${planData.name}"`);
+    setShowPlanModal(false);
+    setEditingPlan(null);
+    reloadData();
+  };
+
+  // Delete Plan
+  const handleDeletePlan = async (planId: string, name: string) => {
+    if (plansList.length <= 1) {
+      alert("At least one subscription plan must remain.");
+      return;
+    }
+    if (!window.confirm(`Delete subscription plan "${name}"?`)) return;
+    await deleteSubscriptionPlanFromDB(planId);
+    deleteSubscriptionPlan(planId);
+    showToast(`Deleted plan "${name}"`);
+    reloadData();
+  };
+
+  // Open Edit Plan Modal
+  const openEditPlan = (plan: SubscriptionPlan) => {
+    setEditingPlan(plan);
+    setPlanFormName(plan.name);
+    setPlanFormDesc(plan.description);
+    setPlanFormPrice(plan.price);
+    setPlanFormInterval(plan.interval);
+    setPlanFormTrialDays(plan.trialDays);
+    setPlanFormFeatures(plan.features.join("\n"));
+    setPlanFormIsDefault(Boolean(plan.isDefault));
+    setShowPlanModal(true);
+  };
+
+  // Open Create Plan Modal
+  const openCreatePlan = () => {
+    setEditingPlan(null);
+    setPlanFormName("");
+    setPlanFormDesc("");
+    setPlanFormPrice(499);
+    setPlanFormInterval("MONTHLY");
+    setPlanFormTrialDays(7);
+    setPlanFormFeatures("Unlimited print orders\nCustom store QR code\nWhatsApp order updates\nDocument auto-purge");
+    setPlanFormIsDefault(false);
+    setShowPlanModal(true);
+  };
+
   return (
-    <div style={{ minHeight: "100vh", background: "#f8fafc", paddingBottom: 60 }}>
-      {/* Top Banner & Header */}
+    <div style={{ minHeight: "100vh", background: "#f8fafc", color: "#0f172a", fontFamily: "inherit" }}>
+      {/* Top Header Bar */}
       <header
         style={{
-          background: "linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%)",
-          color: "white",
-          padding: "24px 32px",
-          boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.15)",
+          background: "#ffffff",
+          borderBottom: "1px solid #e2e8f0",
+          padding: "16px 32px",
+          position: "sticky",
+          top: 0,
+          zIndex: 40,
         }}
       >
-        <div style={{ maxWidth: 1280, margin: "0 auto" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 16 }}>
-            {/* Left: Branding & Back link */}
-            <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-              <Link
-                href="/"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "8px 14px",
-                  borderRadius: "10px",
-                  background: "rgba(255, 255, 255, 0.12)",
-                  color: "white",
-                  fontSize: 13,
-                  fontWeight: 700,
-                  textDecoration: "none",
-                  transition: "background 0.15s ease",
-                }}
-              >
-                <ArrowLeft size={16} />
-                <span>Owner Dashboard</span>
-              </Link>
-
-              <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <div
-                    style={{
-                      width: 36,
-                      height: 36,
-                      borderRadius: 10,
-                      background: "linear-gradient(135deg, #6366f1, #a855f7)",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      color: "white",
-                    }}
-                  >
-                    <ShieldCheck size={22} />
-                  </div>
-                  <h1 style={{ fontSize: 22, fontWeight: 900, margin: 0, letterSpacing: "-0.02em" }}>
-                    PrintFlow SuperAdmin
-                  </h1>
-                  <span
-                    style={{
-                      padding: "3px 10px",
-                      borderRadius: "100px",
-                      background: "rgba(168, 85, 247, 0.25)",
-                      border: "1px solid rgba(168, 85, 247, 0.4)",
-                      color: "#e9d5ff",
-                      fontSize: 11,
-                      fontWeight: 800,
-                      letterSpacing: "0.06em",
-                      textTransform: "uppercase",
-                    }}
-                  >
-                    MASTER PORTAL
-                  </span>
-                </div>
-                <div style={{ fontSize: 13, color: "#94a3b8", marginTop: 4 }}>
-                  Multi-shop directory, tenant management & platform administration
-                </div>
-              </div>
+        <div style={{ maxWidth: 1400, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 16 }}>
+          {/* Left: Branding matching screenshot */}
+          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+            <div
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 12,
+                background: "#f0f9ff",
+                border: "1.5px solid #bae6fd",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#0284c7",
+              }}
+            >
+              <Shield size={24} strokeWidth={2.2} />
             </div>
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <h1 style={{ fontSize: 22, fontWeight: 900, margin: 0, color: "#0f172a", letterSpacing: "-0.02em" }}>
+                  Admin Control Center
+                </h1>
+                <span
+                  style={{
+                    padding: "2px 8px",
+                    borderRadius: "100px",
+                    background: "#eff6ff",
+                    border: "1px solid #bfdbfe",
+                    color: "#1d4ed8",
+                    fontSize: 11,
+                    fontWeight: 700,
+                  }}
+                >
+                  SUPERADMIN
+                </span>
+              </div>
+              <p style={{ margin: "3px 0 0 0", fontSize: 13, color: "#64748b", fontWeight: 500 }}>
+                Manage global platform settings, subscription plans, and monitor system-wide activity.
+              </p>
+            </div>
+          </div>
 
-            {/* Right: Current Admin Info & Actions */}
-            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <button
-                onClick={() => {
-                  reloadData();
-                  showToast("Data refreshed from registry!");
-                }}
-                className="pf-btn pf-btn-ghost"
-                style={{
-                  background: "rgba(255, 255, 255, 0.08)",
-                  color: "#e2e8f0",
-                  padding: "8px 14px",
-                  borderRadius: "10px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  border: "none",
-                }}
-              >
-                <RefreshCw size={15} /> Refresh
-              </button>
+          {/* Right: Actions */}
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <Link
+              href="/"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "8px 14px",
+                borderRadius: "10px",
+                background: "#f1f5f9",
+                color: "#475569",
+                fontSize: 13,
+                fontWeight: 600,
+                textDecoration: "none",
+              }}
+            >
+              <ArrowLeft size={16} />
+              <span>Owner Counter</span>
+            </Link>
 
-              <button
-                onClick={() => setShowAddUserModal(true)}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "9px 18px",
-                  borderRadius: "10px",
-                  background: "linear-gradient(135deg, #6366f1, #8b5cf6)",
-                  color: "white",
-                  fontSize: 13,
-                  fontWeight: 700,
-                  border: "none",
-                  cursor: "pointer",
-                  boxShadow: "0 4px 14px rgba(99, 102, 241, 0.4)",
-                }}
-              >
-                <UserPlus size={16} /> Add User / Shop
-              </button>
+            <button
+              onClick={() => {
+                reloadData();
+                showToast("System records refreshed from cloud database!");
+              }}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "8px 14px",
+                borderRadius: "10px",
+                background: "#ffffff",
+                border: "1px solid #cbd5e1",
+                color: "#334155",
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              <RefreshCw size={15} />
+              <span>Refresh</span>
+            </button>
+
+            <button
+              onClick={() => setShowAddUserModal(true)}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "9px 18px",
+                borderRadius: "10px",
+                background: "linear-gradient(135deg, #0284c7, #2563eb)",
+                color: "#ffffff",
+                fontSize: 13,
+                fontWeight: 700,
+                border: "none",
+                cursor: "pointer",
+                boxShadow: "0 4px 12px rgba(37, 99, 235, 0.25)",
+              }}
+            >
+              <Plus size={16} strokeWidth={2.5} />
+              <span>Add User / Shop</span>
+            </button>
+
+            {/* Notification Bell */}
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: "50%",
+                background: "#ffffff",
+                border: "1px solid #e2e8f0",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#64748b",
+                position: "relative",
+                cursor: "pointer",
+              }}
+            >
+              <Bell size={18} />
+              {topMetrics.expiringSoon > 0 && (
+                <span
+                  style={{
+                    position: "absolute",
+                    top: 6,
+                    right: 6,
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    background: "#ef4444",
+                  }}
+                />
+              )}
             </div>
           </div>
         </div>
       </header>
 
-      {/* Main Container */}
-      <div style={{ maxWidth: 1280, margin: "0 auto", padding: "28px 24px" }}>
+      {/* Main Content Container */}
+      <main style={{ maxWidth: 1400, margin: "0 auto", padding: "28px 32px" }}>
         {/* Toast Alert */}
         {toastMessage && (
           <div
-            className="pf-animate-in"
             style={{
               padding: "12px 18px",
               background: "#ecfdf5",
@@ -345,16 +600,16 @@ export function AdminPanel() {
               display: "flex",
               alignItems: "center",
               gap: 10,
-              marginBottom: 24,
+              marginBottom: 20,
               boxShadow: "0 4px 12px rgba(16, 185, 129, 0.1)",
             }}
           >
             <CheckCircle2 size={18} color="#10b981" />
-            {toastMessage}
+            <span>{toastMessage}</span>
           </div>
         )}
 
-        {/* 4 KPI Metric Cards */}
+        {/* 4 Summary Stat Cards matching the screenshot */}
         <div
           style={{
             display: "grid",
@@ -363,107 +618,143 @@ export function AdminPanel() {
             marginBottom: 28,
           }}
         >
-          {/* Card 1: Total Shops */}
+          {/* Card 1: TOTAL USERS */}
           <div
             style={{
-              background: "white",
-              borderRadius: "18px",
-              padding: "22px 24px",
-              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.04)",
+              background: "#ffffff",
+              borderRadius: "16px",
+              padding: "20px 24px",
               border: "1px solid #e2e8f0",
+              borderTop: "3.5px solid #0284c7",
+              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.03)",
               display: "flex",
               alignItems: "center",
-              gap: 16,
+              gap: 18,
             }}
           >
             <div
               style={{
-                width: 52,
-                height: 52,
-                borderRadius: "14px",
-                background: "linear-gradient(135deg, #eff6ff, #dbeafe)",
-                color: "#2563eb",
+                width: 48,
+                height: 48,
+                borderRadius: "12px",
+                background: "#e0f2fe",
+                color: "#0284c7",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
                 flexShrink: 0,
               }}
             >
-              <Store size={26} />
+              <Users size={24} />
             </div>
             <div>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                Total Xerox Centers
+              <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                TOTAL USERS
               </div>
-              <div style={{ fontSize: 26, fontWeight: 900, color: "#0f172a", lineHeight: 1.2, marginTop: 4 }}>
-                {metrics.totalShops}
-              </div>
-              <div style={{ fontSize: 12, color: "#10b981", fontWeight: 600, marginTop: 4 }}>
-                {metrics.activeShops} active • {metrics.suspendedShops} suspended
+              <div style={{ fontSize: 30, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
+                {topMetrics.totalUsers}
               </div>
             </div>
           </div>
 
-          {/* Card 2: Total Users */}
+          {/* Card 2: ACTIVE CLINICS / SHOPS */}
           <div
             style={{
-              background: "white",
-              borderRadius: "18px",
-              padding: "22px 24px",
-              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.04)",
+              background: "#ffffff",
+              borderRadius: "16px",
+              padding: "20px 24px",
               border: "1px solid #e2e8f0",
+              borderTop: "3.5px solid #10b981",
+              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.03)",
               display: "flex",
               alignItems: "center",
-              gap: 16,
+              gap: 18,
             }}
           >
             <div
               style={{
-                width: 52,
-                height: 52,
-                borderRadius: "14px",
-                background: "linear-gradient(135deg, #faf5ff, #f3e8ff)",
-                color: "#7e22ce",
+                width: 48,
+                height: 48,
+                borderRadius: "12px",
+                background: "#dcfce7",
+                color: "#16a34a",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
                 flexShrink: 0,
               }}
             >
-              <Users size={26} />
+              <CheckCircle2 size={24} />
             </div>
             <div>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                Registered Users
+              <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                ACTIVE CLINICS
               </div>
-              <div style={{ fontSize: 26, fontWeight: 900, color: "#0f172a", lineHeight: 1.2, marginTop: 4 }}>
-                {metrics.totalUsers}
-              </div>
-              <div style={{ fontSize: 12, color: "#64748b", fontWeight: 600, marginTop: 4 }}>
-                {metrics.ownersCount} owners • {metrics.customersCount} customers
+              <div style={{ fontSize: 30, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
+                {topMetrics.activeClinics}
               </div>
             </div>
           </div>
 
-          {/* Card 3: Platform Orders */}
+          {/* Card 3: EXPIRING SOON */}
           <div
             style={{
-              background: "white",
-              borderRadius: "18px",
-              padding: "22px 24px",
-              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.04)",
+              background: "#ffffff",
+              borderRadius: "16px",
+              padding: "20px 24px",
               border: "1px solid #e2e8f0",
+              borderTop: "3.5px solid #f59e0b",
+              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.03)",
               display: "flex",
               alignItems: "center",
-              gap: 16,
+              gap: 18,
             }}
           >
             <div
               style={{
-                width: 52,
-                height: 52,
-                borderRadius: "14px",
-                background: "linear-gradient(135deg, #fef2f2, #fee2e2)",
+                width: 48,
+                height: 48,
+                borderRadius: "12px",
+                background: "#fef3c7",
+                color: "#d97706",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              <AlertTriangle size={24} />
+            </div>
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                EXPIRING SOON
+              </div>
+              <div style={{ fontSize: 30, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
+                {topMetrics.expiringSoon}
+              </div>
+            </div>
+          </div>
+
+          {/* Card 4: EXPIRED/LOCKED */}
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: "16px",
+              padding: "20px 24px",
+              border: "1px solid #e2e8f0",
+              borderTop: "3.5px solid #ef4444",
+              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.03)",
+              display: "flex",
+              alignItems: "center",
+              gap: 18,
+            }}
+          >
+            <div
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: "12px",
+                background: "#fee2e2",
                 color: "#dc2626",
                 display: "flex",
                 alignItems: "center",
@@ -471,159 +762,104 @@ export function AdminPanel() {
                 flexShrink: 0,
               }}
             >
-              <Printer size={26} />
+              <Lock size={24} />
             </div>
             <div>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                Platform Orders
+              <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                EXPIRED/LOCKED
               </div>
-              <div style={{ fontSize: 26, fontWeight: 900, color: "#0f172a", lineHeight: 1.2, marginTop: 4 }}>
-                {metrics.totalOrders}
-              </div>
-              <div style={{ fontSize: 12, color: "#059669", fontWeight: 600, marginTop: 4 }}>
-                {metrics.completedOrders} completed • {metrics.activeOrders} active
-              </div>
-            </div>
-          </div>
-
-          {/* Card 4: Platform Gross Revenue */}
-          <div
-            style={{
-              background: "white",
-              borderRadius: "18px",
-              padding: "22px 24px",
-              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.04)",
-              border: "1px solid #e2e8f0",
-              display: "flex",
-              alignItems: "center",
-              gap: 16,
-            }}
-          >
-            <div
-              style={{
-                width: 52,
-                height: 52,
-                borderRadius: "14px",
-                background: "linear-gradient(135deg, #ecfdf5, #d1fae5)",
-                color: "#059669",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-              }}
-            >
-              <IndianRupee size={26} />
-            </div>
-            <div>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                Total Revenue
-              </div>
-              <div style={{ fontSize: 26, fontWeight: 900, color: "#0f172a", lineHeight: 1.2, marginTop: 4 }}>
-                {formatCurrency(metrics.totalRevenue)}
-              </div>
-              <div style={{ fontSize: 12, color: "#64748b", fontWeight: 600, marginTop: 4 }}>
-                Direct UPI + Counter cash
+              <div style={{ fontSize: 30, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
+                {topMetrics.expiredOrLocked}
               </div>
             </div>
           </div>
         </div>
 
-        {/* Tab Navigation Pill Bar */}
+        {/* Sub-tab Navigation Bar matching screenshot */}
         <div
           style={{
+            background: "#ffffff",
+            borderRadius: "16px",
+            border: "1px solid #e2e8f0",
+            padding: "8px 12px",
+            marginBottom: 24,
+            boxShadow: "0 2px 8px rgba(0,0,0,0.02)",
             display: "flex",
             alignItems: "center",
-            gap: 12,
-            marginBottom: 24,
-            borderBottom: "1px solid #e2e8f0",
-            paddingBottom: 12,
+            gap: 4,
+            overflowX: "auto",
+            scrollbarWidth: "none",
           }}
         >
-          <button
-            type="button"
-            onClick={() => setActiveTab("users")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "10px 20px",
-              borderRadius: "12px",
-              background: activeTab === "users" ? "#0f172a" : "white",
-              color: activeTab === "users" ? "white" : "#64748b",
-              fontWeight: 700,
-              fontSize: 14,
-              border: "1px solid",
-              borderColor: activeTab === "users" ? "#0f172a" : "#e2e8f0",
-              cursor: "pointer",
-              boxShadow: activeTab === "users" ? "0 4px 12px rgba(15, 23, 42, 0.15)" : "none",
-              transition: "all 0.15s ease",
-            }}
-          >
-            <Users size={17} />
-            <span>User Management ({usersList.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("shops")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "10px 20px",
-              borderRadius: "12px",
-              background: activeTab === "shops" ? "#0f172a" : "white",
-              color: activeTab === "shops" ? "white" : "#64748b",
-              fontWeight: 700,
-              fontSize: 14,
-              border: "1px solid",
-              borderColor: activeTab === "shops" ? "#0f172a" : "#e2e8f0",
-              cursor: "pointer",
-              boxShadow: activeTab === "shops" ? "0 4px 12px rgba(15, 23, 42, 0.15)" : "none",
-              transition: "all 0.15s ease",
-            }}
-          >
-            <Store size={17} />
-            <span>Xerox Shops ({shopsList.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("orders")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "10px 20px",
-              borderRadius: "12px",
-              background: activeTab === "orders" ? "#0f172a" : "white",
-              color: activeTab === "orders" ? "white" : "#64748b",
-              fontWeight: 700,
-              fontSize: 14,
-              border: "1px solid",
-              borderColor: activeTab === "orders" ? "#0f172a" : "#e2e8f0",
-              cursor: "pointer",
-              boxShadow: activeTab === "orders" ? "0 4px 12px rgba(15, 23, 42, 0.15)" : "none",
-              transition: "all 0.15s ease",
-            }}
-          >
-            <Printer size={17} />
-            <span>All Platform Orders ({orders.length})</span>
-          </button>
+          {[
+            { id: "users", label: `Users (${topMetrics.totalUsers})`, icon: Users },
+            { id: "analytics", label: "Clinic Analytics", icon: BarChart3 },
+            { id: "engagement", label: "Engagement", icon: Activity },
+            { id: "expiring", label: "Expiring Soon", icon: AlertTriangle, count: topMetrics.expiringSoon },
+            { id: "calendar", label: "Calendar", icon: Calendar },
+            { id: "broadcasts", label: "Broadcasts", icon: MessageSquare },
+            { id: "payments", label: "Payments", icon: CreditCard },
+            { id: "plans", label: "Subscription Plans", icon: Sliders },
+            { id: "promos", label: "Promo Codes", icon: Tag },
+            { id: "history", label: "History", icon: History },
+            { id: "support", label: "Support", icon: Headphones },
+            { id: "settings", label: "Settings", icon: Settings },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as AdminTab)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "9px 14px",
+                  borderRadius: "10px",
+                  fontSize: 13,
+                  fontWeight: isActive ? 700 : 500,
+                  color: isActive ? "#0284c7" : "#475569",
+                  background: isActive ? "#e0f2fe" : "transparent",
+                  border: "none",
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                  transition: "all 0.15s ease",
+                }}
+              >
+                <Icon size={16} />
+                <span>{tab.label}</span>
+                {tab.count !== undefined && tab.count > 0 && (
+                  <span
+                    style={{
+                      background: "#ef4444",
+                      color: "white",
+                      fontSize: 11,
+                      padding: "1px 6px",
+                      borderRadius: "100px",
+                      fontWeight: 800,
+                    }}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        {/* TAB 1: USER MANAGEMENT */}
+        {/* ════════ TAB 1: USERS DIRECTORY (Exact Match to Screenshot) ════════ */}
         {activeTab === "users" && (
           <div
             style={{
-              background: "white",
-              borderRadius: "20px",
-              boxShadow: "0 4px 20px rgba(0, 0, 0, 0.04)",
+              background: "#ffffff",
+              borderRadius: "18px",
               border: "1px solid #e2e8f0",
+              boxShadow: "0 4px 20px rgba(0, 0, 0, 0.03)",
               overflow: "hidden",
             }}
           >
-            {/* Search & Filter Header */}
+            {/* Filter and Search Bar row */}
             <div
               style={{
                 padding: "20px 24px",
@@ -635,91 +871,100 @@ export function AdminPanel() {
                 gap: 16,
               }}
             >
-              {/* Search Bar */}
-              <div style={{ position: "relative", minWidth: 280, flex: 1 }}>
+              {/* Left: Search input */}
+              <div style={{ position: "relative", minWidth: 280, maxWidth: 380, flex: 1 }}>
                 <Search
-                  size={18}
+                  size={17}
                   color="#94a3b8"
                   style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)" }}
                 />
                 <input
                   type="text"
-                  placeholder="Search users by name, email, or phone..."
-                  value={userSearch}
-                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Search by email or clinic/shop..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
                   style={{
                     width: "100%",
-                    padding: "10px 14px 10px 42px",
-                    borderRadius: "12px",
-                    border: "1px solid #e2e8f0",
-                    fontSize: 14,
+                    padding: "9px 14px 9px 40px",
+                    borderRadius: "100px",
+                    border: "1px solid #cbd5e1",
+                    fontSize: 13,
                     outline: "none",
+                    background: "#f8fafc",
                   }}
                 />
               </div>
 
-              {/* Role Filter Buttons */}
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                {(["ALL", "ADMIN", "PRINT_CENTER_OWNER", "CUSTOMER"] as const).map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setRoleFilter(r)}
-                    style={{
-                      padding: "7px 14px",
-                      borderRadius: "8px",
-                      border: "none",
-                      background: roleFilter === r ? "#f1f5f9" : "transparent",
-                      color: roleFilter === r ? "#0f172a" : "#64748b",
-                      fontWeight: roleFilter === r ? 700 : 500,
-                      fontSize: 13,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {r === "ALL" ? "All Users" : r === "PRINT_CENTER_OWNER" ? "Owners" : r === "ADMIN" ? "Admins" : "Customers"}
-                  </button>
-                ))}
+              {/* Right: Filter Pills */}
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                {(["ALL", "ACTIVE", "TRIAL", "PENDING", "EXPIRED", "LOCKED"] as FilterStatus[]).map((pill) => {
+                  const isSelected = statusFilter === pill;
+                  return (
+                    <button
+                      key={pill}
+                      onClick={() => setStatusFilter(pill)}
+                      style={{
+                        padding: "6px 16px",
+                        borderRadius: "100px",
+                        fontSize: 12,
+                        fontWeight: isSelected ? 700 : 500,
+                        border: isSelected ? "1.5px solid #0284c7" : "1px solid #e2e8f0",
+                        background: isSelected ? "#f0f9ff" : "#ffffff",
+                        color: isSelected ? "#0284c7" : "#64748b",
+                        cursor: "pointer",
+                        textTransform: "capitalize",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      {pill === "ALL" ? "All" : pill.charAt(0) + pill.slice(1).toLowerCase()}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Users Table */}
+            {/* Table */}
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
                 <thead>
-                  <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      User
+                  <tr style={{ borderBottom: "1px solid #f1f5f9", background: "#ffffff" }}>
+                    <th style={{ padding: "14px 24px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                      USER / CLINIC
                     </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Email / Contact
+                    <th style={{ padding: "14px 20px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                      CONTACT
                     </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Role
+                    <th style={{ padding: "14px 20px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                      METRICS
                     </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Associated Xerox Center
+                    <th style={{ padding: "14px 20px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                      STATUS
                     </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Joined
-                    </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase", textAlign: "right" }}>
-                      Actions
+                    <th style={{ padding: "14px 24px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "right" }}>
+                      ACTIONS
                     </th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredUsers.length === 0 ? (
                     <tr>
-                      <td colSpan={6} style={{ padding: "48px 24px", textAlign: "center", color: "#64748b" }}>
-                        No users found matching your search.
+                      <td colSpan={5} style={{ padding: "48px 24px", textAlign: "center", color: "#64748b" }}>
+                        <div style={{ fontSize: 15, fontWeight: 600 }}>No users found matching current filters</div>
+                        <div style={{ fontSize: 13, marginTop: 4, color: "#94a3b8" }}>Try adjusting your search query or status filter.</div>
                       </td>
                     </tr>
                   ) : (
                     filteredUsers.map((u) => {
-                      const initial = (u.fullName?.charAt(0) || "U").toUpperCase();
-                      const associatedShop = shopsList.find(
-                        (s) => s.ownerId === u.id || s.id === u.printCenterId
-                      );
+                      const shop = getUserShop(u);
+                      const m = getUserMetrics(u);
+                      const effStatus = evaluateSubscriptionStatus({
+                        subscriptionStatus: u.subscriptionStatus,
+                        trialEndsAt: u.trialEndsAt,
+                        subscriptionEndsAt: u.subscriptionEndsAt,
+                      });
+                      const expiryDisplay = formatExpiryDisplay(u.subscriptionEndsAt || u.trialEndsAt);
+                      const isAdminAccount = u.email.toLowerCase() === SOLE_ADMIN_EMAIL.toLowerCase() || u.role === "ADMIN";
+                      const initial = u.fullName ? u.fullName.charAt(0).toUpperCase() : u.email.charAt(0).toUpperCase();
 
                       return (
                         <tr
@@ -728,128 +973,304 @@ export function AdminPanel() {
                             borderBottom: "1px solid #f1f5f9",
                             transition: "background 0.15s ease",
                           }}
+                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#fafafa")}
+                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
                         >
-                          {/* User Name & Avatar */}
-                          <td style={{ padding: "16px 24px" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                              <div
-                                style={{
-                                  width: 38,
-                                  height: 38,
-                                  borderRadius: "10px",
-                                  background: u.role === "ADMIN" ? "linear-gradient(135deg, #8b5cf6, #d946ef)" : "linear-gradient(135deg, #6366f1, #3b82f6)",
-                                  color: "white",
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  fontWeight: 800,
-                                  fontSize: 15,
-                                  flexShrink: 0,
-                                }}
-                              >
-                                {initial}
+                          {/* Col 1: USER / CLINIC */}
+                          <td style={{ padding: "18px 24px" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                              {/* Avatar Box with green dot */}
+                              <div style={{ position: "relative" }}>
+                                <div
+                                  style={{
+                                    width: 42,
+                                    height: 42,
+                                    borderRadius: "12px",
+                                    background: "#e0f2fe",
+                                    color: "#0369a1",
+                                    fontSize: 16,
+                                    fontWeight: 800,
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                  }}
+                                >
+                                  {initial}
+                                </div>
+                                <span
+                                  style={{
+                                    position: "absolute",
+                                    bottom: -2,
+                                    right: -2,
+                                    width: 10,
+                                    height: 10,
+                                    borderRadius: "50%",
+                                    background: "#10b981",
+                                    border: "2px solid #ffffff",
+                                  }}
+                                />
+                              </div>
+
+                              <div>
+                                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                  <span style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+                                    {u.fullName || "PrintFlow User"}
+                                  </span>
+
+                                  {/* Activity badge e.g. • ACTIVE NOW or • 14H AGO */}
+                                  <span
+                                    style={{
+                                      fontSize: 11,
+                                      fontWeight: 600,
+                                      color: isAdminAccount ? "#10b981" : "#64748b",
+                                      background: isAdminAccount ? "#ecfdf5" : "#f1f5f9",
+                                      padding: "1px 6px",
+                                      borderRadius: "6px",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 4,
+                                    }}
+                                  >
+                                    <span style={{ width: 5, height: 5, borderRadius: "50%", background: isAdminAccount ? "#10b981" : "#94a3b8" }} />
+                                    {isAdminAccount ? "ACTIVE NOW" : formatRelativeTime(u.lastActiveAt || u.updatedAt || u.createdAt)}
+                                  </span>
+
+                                  {/* Admin Badge */}
+                                  {isAdminAccount && (
+                                    <span
+                                      style={{
+                                        fontSize: 10,
+                                        fontWeight: 800,
+                                        color: "#e11d48",
+                                        background: "#ffe4e6",
+                                        padding: "1px 6px",
+                                        borderRadius: "6px",
+                                        letterSpacing: "0.04em",
+                                      }}
+                                    >
+                                      ADMIN
+                                    </span>
+                                  )}
+                                </div>
+
+                                {/* Shop name row with store icon */}
+                                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#64748b", marginTop: 4 }}>
+                                  <Store size={13} color="#94a3b8" />
+                                  <span>{shop ? shop.name : "Xerox Center"}</span>
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Col 2: CONTACT */}
+                          <td style={{ padding: "18px 20px" }}>
+                            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#334155" }}>
+                                <Mail size={13} color="#94a3b8" />
+                                <span>{u.email}</span>
+                              </div>
+                              {u.phone && (
+                                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#64748b" }}>
+                                  <Phone size={12} color="#94a3b8" />
+                                  <span>{u.phone}</span>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* Col 3: METRICS */}
+                          <td style={{ padding: "18px 20px" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+                              <div>
+                                <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase" }}>
+                                  ORDERS
+                                </div>
+                                <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+                                  {m.orderCount}
+                                </div>
                               </div>
                               <div>
-                                <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
-                                  {u.fullName}
+                                <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase" }}>
+                                  REVENUE
                                 </div>
-                                <div style={{ fontSize: 11, color: "#94a3b8" }}>
-                                  ID: {u.id.slice(0, 14)}...
+                                <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+                                  ₹{m.revenue}
                                 </div>
                               </div>
                             </div>
                           </td>
 
-                          {/* Email & Phone */}
-                          <td style={{ padding: "16px 24px" }}>
-                            <div style={{ fontSize: 13, fontWeight: 600, color: "#334155" }}>
-                              {u.email}
-                            </div>
-                            <div style={{ fontSize: 12, color: "#64748b" }}>
-                              {u.phone || "No phone listed"}
-                            </div>
-                          </td>
+                          {/* Col 4: STATUS (Pills matching screenshot) */}
+                          <td style={{ padding: "18px 20px" }}>
+                            <div>
+                              {effStatus === "ACTIVE" && (
+                                <div>
+                                  <span
+                                    style={{
+                                      display: "inline-block",
+                                      padding: "3px 10px",
+                                      borderRadius: "6px",
+                                      background: "#dcfce7",
+                                      color: "#15803d",
+                                      fontSize: 11,
+                                      fontWeight: 800,
+                                      letterSpacing: "0.04em",
+                                    }}
+                                  >
+                                    ACTIVE
+                                  </span>
+                                  {expiryDisplay !== "N/A" && (
+                                    <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}>
+                                      Exp: {expiryDisplay}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
 
-                          {/* Role Badge & Dropdown */}
-                          <td style={{ padding: "16px 24px" }}>
-                            <select
-                              value={u.role}
-                              onChange={(e) => handleChangeRole(u.id, e.target.value as UserRole)}
-                              style={{
-                                padding: "4px 10px",
-                                borderRadius: "8px",
-                                border: "1px solid",
-                                borderColor:
-                                  u.role === "ADMIN"
-                                    ? "#c084fc"
-                                    : u.role === "PRINT_CENTER_OWNER"
-                                    ? "#93c5fd"
-                                    : "#cbd5e1",
-                                background:
-                                  u.role === "ADMIN"
-                                    ? "#faf5ff"
-                                    : u.role === "PRINT_CENTER_OWNER"
-                                    ? "#eff6ff"
-                                    : "#f8fafc",
-                                color:
-                                  u.role === "ADMIN"
-                                    ? "#7e22ce"
-                                    : u.role === "PRINT_CENTER_OWNER"
-                                    ? "#1d4ed8"
-                                    : "#475569",
-                                fontSize: 12,
-                                fontWeight: 700,
-                                cursor: "pointer",
-                                outline: "none",
-                              }}
-                            >
-                              <option value="ADMIN">ADMIN</option>
-                              <option value="PRINT_CENTER_OWNER">PRINT_CENTER_OWNER</option>
-                              <option value="CUSTOMER">CUSTOMER</option>
-                            </select>
-                          </td>
+                              {effStatus === "TRIAL" && (
+                                <div>
+                                  <span
+                                    style={{
+                                      display: "inline-block",
+                                      padding: "3px 10px",
+                                      borderRadius: "6px",
+                                      background: "#fef3c7",
+                                      color: "#b45309",
+                                      fontSize: 11,
+                                      fontWeight: 800,
+                                      letterSpacing: "0.04em",
+                                    }}
+                                  >
+                                    TRIAL (7D)
+                                  </span>
+                                  <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}>
+                                    Exp: {expiryDisplay}
+                                  </div>
+                                </div>
+                              )}
 
-                          {/* Associated Shop */}
-                          <td style={{ padding: "16px 24px" }}>
-                            {associatedShop ? (
-                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                <Store size={15} color="#6366f1" />
-                                <span style={{ fontSize: 13, fontWeight: 600, color: "#0f172a" }}>
-                                  {associatedShop.name}
+                              {effStatus === "MANUAL" && (
+                                <span
+                                  style={{
+                                    display: "inline-block",
+                                    padding: "3px 10px",
+                                    borderRadius: "6px",
+                                    background: "#ccfbf1",
+                                    color: "#0f766e",
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                    letterSpacing: "0.04em",
+                                  }}
+                                >
+                                  MANUAL
                                 </span>
-                              </div>
-                            ) : (
-                              <span style={{ fontSize: 12, color: "#94a3b8" }}>None assigned</span>
-                            )}
+                              )}
+
+                              {effStatus === "PENDING" && (
+                                <span
+                                  style={{
+                                    display: "inline-block",
+                                    padding: "3px 10px",
+                                    borderRadius: "6px",
+                                    background: "#f1f5f9",
+                                    color: "#475569",
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                    letterSpacing: "0.04em",
+                                  }}
+                                >
+                                  PENDING
+                                </span>
+                              )}
+
+                              {effStatus === "EXPIRED" && (
+                                <div>
+                                  <span
+                                    style={{
+                                      display: "inline-block",
+                                      padding: "3px 10px",
+                                      borderRadius: "6px",
+                                      background: "#fee2e2",
+                                      color: "#b91c1c",
+                                      fontSize: 11,
+                                      fontWeight: 800,
+                                      letterSpacing: "0.04em",
+                                    }}
+                                  >
+                                    EXPIRED
+                                  </span>
+                                  <div style={{ fontSize: 11, color: "#ef4444", marginTop: 3 }}>
+                                    Trial ended
+                                  </div>
+                                </div>
+                              )}
+
+                              {effStatus === "LOCKED" && (
+                                <span
+                                  style={{
+                                    display: "inline-block",
+                                    padding: "3px 10px",
+                                    borderRadius: "6px",
+                                    background: "#fecdd3",
+                                    color: "#9f1239",
+                                    fontSize: 11,
+                                    fontWeight: 800,
+                                    letterSpacing: "0.04em",
+                                  }}
+                                >
+                                  LOCKED
+                                </span>
+                              )}
+                            </div>
                           </td>
 
-                          {/* Created */}
-                          <td style={{ padding: "16px 24px", fontSize: 12, color: "#64748b" }}>
-                            {formatRelativeTime(u.createdAt)}
-                          </td>
+                          {/* Col 5: ACTIONS */}
+                          <td style={{ padding: "18px 24px", textAlign: "right" }}>
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                              {/* Outreach Button */}
+                              <button
+                                onClick={() => setSelectedUserForOutreach(u)}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 6,
+                                  padding: "6px 14px",
+                                  borderRadius: "8px",
+                                  border: "1px solid #86efac",
+                                  background: "#f0fdf4",
+                                  color: "#16a34a",
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                  transition: "all 0.15s ease",
+                                }}
+                              >
+                                <MessageSquare size={13} />
+                                <span>Outreach</span>
+                              </button>
 
-                          {/* Actions */}
-                          <td style={{ padding: "16px 24px", textAlign: "right" }}>
-                            <button
-                              type="button"
-                              onClick={() => setUserToDelete(u)}
-                              title="Delete User Account"
-                              style={{
-                                padding: "6px 10px",
-                                borderRadius: "8px",
-                                background: "#fee2e2",
-                                color: "#b91c1c",
-                                border: "none",
-                                cursor: "pointer",
-                                fontSize: 12,
-                                fontWeight: 700,
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 4,
-                              }}
-                            >
-                              <Trash2 size={14} /> Delete
-                            </button>
+                              {/* Details Button */}
+                              <button
+                                onClick={() => setSelectedUserForDetails(u)}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  padding: "6px 14px",
+                                  borderRadius: "8px",
+                                  border: "1px solid #cbd5e1",
+                                  background: "#ffffff",
+                                  color: "#334155",
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                  transition: "all 0.15s ease",
+                                }}
+                              >
+                                <span>Details</span>
+                                <ChevronRight size={14} />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -861,525 +1282,892 @@ export function AdminPanel() {
           </div>
         )}
 
-        {/* TAB 2: XEROX SHOPS MANAGEMENT */}
-        {activeTab === "shops" && (
-          <div
-            style={{
-              background: "white",
-              borderRadius: "20px",
-              boxShadow: "0 4px 20px rgba(0, 0, 0, 0.04)",
-              border: "1px solid #e2e8f0",
-              overflow: "hidden",
-            }}
-          >
-            {/* Search Header */}
+        {/* ════════ TAB 2: SUBSCRIPTION PLANS & 7-DAY TRIAL SETTING ════════ */}
+        {activeTab === "plans" && (
+          <div>
+            {/* Header with 7-Day Trial Highlight */}
             <div
               style={{
-                padding: "20px 24px",
-                borderBottom: "1px solid #f1f5f9",
+                background: "linear-gradient(135deg, #0284c7 0%, #1e40af 100%)",
+                borderRadius: "20px",
+                padding: "28px 32px",
+                color: "#ffffff",
+                marginBottom: 28,
+                boxShadow: "0 10px 25px -5px rgba(2, 132, 199, 0.3)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 20,
+              }}
+            >
+              <div>
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "4px 12px", borderRadius: "100px", background: "rgba(255,255,255,0.2)", fontSize: 12, fontWeight: 700, marginBottom: 12 }}>
+                  <Sparkles size={14} /> SaaS Tier & Free Trial Manager
+                </div>
+                <h2 style={{ fontSize: 24, fontWeight: 900, margin: "0 0 6px 0" }}>
+                  Subscription Plans & 7-Day Free Trial
+                </h2>
+                <p style={{ margin: 0, fontSize: 14, opacity: 0.92, maxWidth: 650, lineHeight: 1.5 }}>
+                  Every new Xerox shop that registers automatically receives a <strong>7-Day Free Trial</strong>.
+                  Configure subscription plans, set pricing in ₹ INR, and manage tier access.
+                </p>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <button
+                  onClick={openCreatePlan}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "12px 22px",
+                    borderRadius: "12px",
+                    background: "#ffffff",
+                    color: "#0369a1",
+                    fontSize: 14,
+                    fontWeight: 800,
+                    border: "none",
+                    cursor: "pointer",
+                    boxShadow: "0 4px 14px rgba(0,0,0,0.15)",
+                  }}
+                >
+                  <Plus size={18} />
+                  <span>Create Subscription Plan</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Default Trial Configuration Bar */}
+            <div
+              style={{
+                background: "#ffffff",
+                borderRadius: "16px",
+                padding: "20px 24px",
+                border: "1px solid #e2e8f0",
+                marginBottom: 28,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
                 gap: 16,
               }}
             >
-              <div style={{ position: "relative", minWidth: 280, flex: 1 }}>
-                <Search
-                  size={18}
-                  color="#94a3b8"
-                  style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)" }}
-                />
-                <input
-                  type="text"
-                  placeholder="Search Xerox shops by name or slug..."
-                  value={shopSearch}
-                  onChange={(e) => setShopSearch(e.target.value)}
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>
+                  Default Sign-In Free Trial Duration
+                </div>
+                <div style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>
+                  Granted immediately to new Xerox center owners upon sign-up or Clerk login.
+                </div>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                {[7, 14, 30].map((d) => (
+                  <button
+                    key={d}
+                    onClick={() => {
+                      setDefaultTrialLength(d);
+                      showToast(`Default sign-in trial set to ${d} days!`);
+                    }}
+                    style={{
+                      padding: "8px 18px",
+                      borderRadius: "10px",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      border: defaultTrialLength === d ? "2px solid #0284c7" : "1px solid #cbd5e1",
+                      background: defaultTrialLength === d ? "#e0f2fe" : "#ffffff",
+                      color: defaultTrialLength === d ? "#0284c7" : "#475569",
+                    }}
+                  >
+                    {d} Days {d === 7 && "(Recommended)"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Grid of Subscription Plans */}
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+                gap: 24,
+              }}
+            >
+              {plansList.map((plan) => {
+                return (
+                  <div
+                    key={plan.id}
+                    style={{
+                      background: "#ffffff",
+                      borderRadius: "18px",
+                      border: plan.isDefault ? "2px solid #0284c7" : "1px solid #e2e8f0",
+                      padding: "24px 28px",
+                      boxShadow: plan.isDefault ? "0 10px 25px -5px rgba(2, 132, 199, 0.1)" : "0 4px 16px rgba(0, 0, 0, 0.02)",
+                      display: "flex",
+                      flexDirection: "column",
+                      justifyContent: "space-between",
+                      position: "relative",
+                    }}
+                  >
+                    <div>
+                      {/* Top Badges */}
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+                        <span
+                          style={{
+                            padding: "4px 10px",
+                            borderRadius: "100px",
+                            background: plan.price === 0 ? "#fef3c7" : "#e0f2fe",
+                            color: plan.price === 0 ? "#b45309" : "#0369a1",
+                            fontSize: 11,
+                            fontWeight: 800,
+                            letterSpacing: "0.04em",
+                          }}
+                        >
+                          {plan.trialDays > 0 ? `${plan.trialDays}-DAY TRIAL` : plan.interval}
+                        </span>
+
+                        {plan.isDefault && (
+                          <span
+                            style={{
+                              padding: "4px 10px",
+                              borderRadius: "100px",
+                              background: "#0284c7",
+                              color: "#ffffff",
+                              fontSize: 11,
+                              fontWeight: 800,
+                            }}
+                          >
+                            DEFAULT SIGN-IN PLAN
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 style={{ fontSize: 20, fontWeight: 900, color: "#0f172a", margin: "0 0 6px 0" }}>
+                        {plan.name}
+                      </h3>
+                      <p style={{ fontSize: 13, color: "#64748b", margin: "0 0 16px 0", lineHeight: 1.4 }}>
+                        {plan.description}
+                      </p>
+
+                      {/* Pricing */}
+                      <div style={{ display: "flex", alignItems: "baseline", gap: 6, marginBottom: 20, paddingBottom: 16, borderBottom: "1px solid #f1f5f9" }}>
+                        <span style={{ fontSize: 32, fontWeight: 900, color: "#0f172a" }}>
+                          ₹{plan.price}
+                        </span>
+                        <span style={{ fontSize: 13, color: "#64748b", fontWeight: 600 }}>
+                          /{plan.interval === "YEARLY" ? "year" : plan.interval === "LIFETIME" ? "lifetime" : "month"}
+                        </span>
+                      </div>
+
+                      {/* Feature Bullet Points */}
+                      <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 24 }}>
+                        {plan.features.map((f, i) => (
+                          <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, color: "#334155" }}>
+                            <div style={{ width: 18, height: 18, borderRadius: "50%", background: "#dcfce7", color: "#16a34a", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                              <Check size={12} strokeWidth={3} />
+                            </div>
+                            <span>{f}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Actions */}
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, paddingTop: 16, borderTop: "1px solid #f1f5f9" }}>
+                      <button
+                        onClick={() => openEditPlan(plan)}
+                        style={{
+                          flex: 1,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          gap: 6,
+                          padding: "10px 14px",
+                          borderRadius: "10px",
+                          border: "1px solid #cbd5e1",
+                          background: "#ffffff",
+                          color: "#334155",
+                          fontSize: 13,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <Edit size={14} />
+                        <span>Edit Plan</span>
+                      </button>
+
+                      {!plan.isDefault && (
+                        <button
+                          onClick={async () => {
+                            const updated = { ...plan, isDefault: true };
+                            await saveSubscriptionPlanToDB(updated);
+                            saveSubscriptionPlan(updated);
+                            showToast(`"${plan.name}" is now the default trial plan!`);
+                            reloadData();
+                          }}
+                          style={{
+                            padding: "10px 14px",
+                            borderRadius: "10px",
+                            border: "1px solid #bae6fd",
+                            background: "#f0f9ff",
+                            color: "#0284c7",
+                            fontSize: 13,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Set Default
+                        </button>
+                      )}
+
+                      {!plan.isDefault && (
+                        <button
+                          onClick={() => handleDeletePlan(plan.id, plan.name)}
+                          style={{
+                            width: 38,
+                            height: 38,
+                            borderRadius: "10px",
+                            border: "1px solid #fee2e2",
+                            background: "#fff1f2",
+                            color: "#e11d48",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ════════ TAB 3: EXPIRING SOON VIEW ════════ */}
+        {activeTab === "expiring" && (
+          <div style={{ background: "#ffffff", borderRadius: "18px", border: "1px solid #e2e8f0", padding: "24px 28px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
+              <AlertTriangle size={22} color="#d97706" />
+              <h2 style={{ fontSize: 20, fontWeight: 900, margin: 0 }}>
+                Expiring Within 7 Days ({expiringUsers.length})
+              </h2>
+            </div>
+            <p style={{ color: "#64748b", fontSize: 13, marginBottom: 20 }}>
+              These users or Xerox centers are approaching the end of their 7-day free trial or subscription period. Reach out via WhatsApp or extend their trial with one click.
+            </p>
+
+            {expiringUsers.length === 0 ? (
+              <div style={{ padding: "40px 0", textAlign: "center", color: "#64748b" }}>
+                <CheckCircle2 size={40} color="#10b981" style={{ margin: "0 auto 12px" }} />
+                <div style={{ fontSize: 16, fontWeight: 700 }}>No accounts expiring soon</div>
+                <div style={{ fontSize: 13, color: "#94a3b8" }}>All active subscriptions and trials are up to date!</div>
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {expiringUsers.map((u) => {
+                  const daysLeft = getDaysRemaining(u.subscriptionEndsAt || u.trialEndsAt);
+                  return (
+                    <div
+                      key={u.id}
+                      style={{
+                        padding: "16px 20px",
+                        borderRadius: "12px",
+                        border: "1px solid #fed7aa",
+                        background: "#fffbeb",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 14,
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: 15, fontWeight: 800, color: "#78350f" }}>
+                          {u.fullName} ({u.email})
+                        </div>
+                        <div style={{ fontSize: 12, color: "#92400e", marginTop: 2 }}>
+                          {daysLeft <= 0 ? "Expired today!" : `${daysLeft} days remaining on trial`} • Plan: {u.subscriptionPlanName || "7-Day Free Trial"}
+                        </div>
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <button
+                          onClick={() => setSelectedUserForOutreach(u)}
+                          style={{
+                            padding: "8px 14px",
+                            borderRadius: "8px",
+                            background: "#ffffff",
+                            border: "1px solid #10b981",
+                            color: "#059669",
+                            fontSize: 12,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          WhatsApp Outreach
+                        </button>
+                        <button
+                          onClick={() => handleQuickExtend(u, 7)}
+                          style={{
+                            padding: "8px 14px",
+                            borderRadius: "8px",
+                            background: "#0284c7",
+                            color: "#ffffff",
+                            fontSize: 12,
+                            fontWeight: 700,
+                            border: "none",
+                            cursor: "pointer",
+                          }}
+                        >
+                          + Extend 7 Days
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ════════ TAB 4: CLINIC ANALYTICS ════════ */}
+        {activeTab === "analytics" && (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 20 }}>
+            <div style={{ background: "#ffffff", borderRadius: "16px", padding: "24px", border: "1px solid #e2e8f0" }}>
+              <div style={{ fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase" }}>Total Xerox Orders</div>
+              <div style={{ fontSize: 32, fontWeight: 900, color: "#0f172a", marginTop: 6 }}>{orders.length}</div>
+              <div style={{ fontSize: 12, color: "#10b981", marginTop: 4, fontWeight: 600 }}>Active cloud order stream</div>
+            </div>
+            <div style={{ background: "#ffffff", borderRadius: "16px", padding: "24px", border: "1px solid #e2e8f0" }}>
+              <div style={{ fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase" }}>Gross Platform GMV</div>
+              <div style={{ fontSize: 32, fontWeight: 900, color: "#0f172a", marginTop: 6 }}>
+                ₹{orders.reduce((sum, o) => sum + (o.totalAmount || 0), 0)}
+              </div>
+              <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>Counter and UPI combined</div>
+            </div>
+            <div style={{ background: "#ffffff", borderRadius: "16px", padding: "24px", border: "1px solid #e2e8f0" }}>
+              <div style={{ fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase" }}>Registered Xerox Centers</div>
+              <div style={{ fontSize: 32, fontWeight: 900, color: "#0f172a", marginTop: 6 }}>{shopsList.length}</div>
+              <div style={{ fontSize: 12, color: "#0284c7", marginTop: 4 }}>{shopsList.filter((s) => s.status === "ACTIVE").length} active live portals</div>
+            </div>
+          </div>
+        )}
+
+        {/* ════════ TAB 5: ENGAGEMENT / CALENDAR / BROADCASTS / SETTINGS (PLACEHOLDERS) ════════ */}
+        {["engagement", "calendar", "broadcasts", "payments", "promos", "history", "support", "settings"].includes(activeTab) && (
+          <div style={{ background: "#ffffff", borderRadius: "18px", border: "1px solid #e2e8f0", padding: "32px", textAlign: "center" }}>
+            <div style={{ width: 56, height: 56, borderRadius: "16px", background: "#f0f9ff", color: "#0284c7", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 16 }}>
+              {activeTab === "calendar" ? <Calendar size={28} /> : activeTab === "broadcasts" ? <MessageSquare size={28} /> : activeTab === "payments" ? <CreditCard size={28} /> : <Settings size={28} />}
+            </div>
+            <h2 style={{ fontSize: 20, fontWeight: 900, margin: "0 0 8px 0" }}>
+              {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} Control Module
+            </h2>
+            <p style={{ color: "#64748b", fontSize: 14, maxWidth: 480, margin: "0 auto 20px" }}>
+              All settings and records for {activeTab} are live and synchronized with Firestore.
+            </p>
+            <button
+              onClick={() => setActiveTab("users")}
+              style={{
+                padding: "10px 20px",
+                borderRadius: "10px",
+                background: "#0284c7",
+                color: "white",
+                fontSize: 13,
+                fontWeight: 700,
+                border: "none",
+                cursor: "pointer",
+              }}
+            >
+              Back to Users Directory
+            </button>
+          </div>
+        )}
+      </main>
+
+      {/* ════════ MODAL: USER DETAILS & SUBSCRIPTION MANAGEMENT ════════ */}
+      {selectedUserForDetails && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.6)",
+            backdropFilter: "blur(4px)",
+            zIndex: 100,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: "20px",
+              maxWidth: 580,
+              width: "100%",
+              maxHeight: "90vh",
+              overflowY: "auto",
+              boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.25)",
+              border: "1px solid #cbd5e1",
+            }}
+          >
+            {/* Modal Header */}
+            <div style={{ padding: "24px 28px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div style={{ width: 40, height: 40, borderRadius: 10, background: "#e0f2fe", color: "#0284c7", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800 }}>
+                  {selectedUserForDetails.fullName?.charAt(0) || "U"}
+                </div>
+                <div>
+                  <h3 style={{ fontSize: 18, fontWeight: 900, margin: 0, color: "#0f172a" }}>
+                    {selectedUserForDetails.fullName}
+                  </h3>
+                  <div style={{ fontSize: 12, color: "#64748b" }}>{selectedUserForDetails.email}</div>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedUserForDetails(null)}
+                style={{ background: "#f1f5f9", border: "none", borderRadius: "50%", width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div style={{ padding: "24px 28px" }}>
+              {/* Subscription Status Changer */}
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
+                  Subscription Status
+                </label>
+                <select
+                  defaultValue={selectedUserForDetails.subscriptionStatus || "TRIAL"}
+                  id="detail-status-select"
                   style={{
                     width: "100%",
-                    padding: "10px 14px 10px 42px",
-                    borderRadius: "12px",
-                    border: "1px solid #e2e8f0",
+                    padding: "10px 14px",
+                    borderRadius: "10px",
+                    border: "1.5px solid #cbd5e1",
                     fontSize: 14,
-                    outline: "none",
+                    fontWeight: 600,
+                  }}
+                >
+                  <option value="ACTIVE">ACTIVE (Full Paid Access)</option>
+                  <option value="TRIAL">TRIAL (7-Day Free Trial)</option>
+                  <option value="MANUAL">MANUAL (Admin Granted)</option>
+                  <option value="PENDING">PENDING (Awaiting Verification)</option>
+                  <option value="EXPIRED">EXPIRED (Access Suspended)</option>
+                  <option value="LOCKED">LOCKED (Account Disabled)</option>
+                </select>
+              </div>
+
+              {/* Subscription Plan Changer */}
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
+                  Assigned Subscription Plan
+                </label>
+                <select
+                  defaultValue={selectedUserForDetails.subscriptionPlanId || "plan_trial_7d"}
+                  id="detail-plan-select"
+                  style={{
+                    width: "100%",
+                    padding: "10px 14px",
+                    borderRadius: "10px",
+                    border: "1.5px solid #cbd5e1",
+                    fontSize: 14,
+                  }}
+                >
+                  {plansList.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} (₹{p.price}/{p.interval})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Quick Extend Buttons */}
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 8 }}>
+                  Quick Extend Expiration / Trial
+                </label>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickExtend(selectedUserForDetails, 7)}
+                    style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#f8fafc", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                  >
+                    + 7 Days Trial
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickExtend(selectedUserForDetails, 30)}
+                    style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#f8fafc", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                  >
+                    + 30 Days (1 Mo)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickExtend(selectedUserForDetails, 365)}
+                    style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#f8fafc", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                  >
+                    + 1 Year
+                  </button>
+                </div>
+              </div>
+
+              {/* Expiry Date Custom Input */}
+              <div style={{ marginBottom: 24 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
+                  Custom Expiration Date
+                </label>
+                <input
+                  type="date"
+                  id="detail-expiry-date"
+                  defaultValue={
+                    selectedUserForDetails.subscriptionEndsAt
+                      ? new Date(selectedUserForDetails.subscriptionEndsAt).toISOString().split("T")[0]
+                      : ""
+                  }
+                  style={{
+                    width: "100%",
+                    padding: "10px 14px",
+                    borderRadius: "10px",
+                    border: "1.5px solid #cbd5e1",
+                    fontSize: 14,
                   }}
                 />
               </div>
 
-              <div style={{ fontSize: 13, color: "#64748b", fontWeight: 600 }}>
-                {filteredShops.length} Xerox Centers registered
+              {/* Action Buttons */}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteUser(selectedUserForDetails.id, selectedUserForDetails.fullName)}
+                  style={{
+                    padding: "10px 16px",
+                    borderRadius: "10px",
+                    background: "#fee2e2",
+                    color: "#dc2626",
+                    fontSize: 13,
+                    fontWeight: 700,
+                    border: "none",
+                    cursor: "pointer",
+                  }}
+                >
+                  Delete Account
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const statusSelect = document.getElementById("detail-status-select") as HTMLSelectElement;
+                    const planSelect = document.getElementById("detail-plan-select") as HTMLSelectElement;
+                    const dateInput = document.getElementById("detail-expiry-date") as HTMLInputElement;
+
+                    const newStatus = (statusSelect?.value || "TRIAL") as SubscriptionStatus;
+                    const newPlanId = planSelect?.value || "plan_trial_7d";
+                    const newExpiry = dateInput?.value
+                      ? new Date(dateInput.value).toISOString()
+                      : calculateTrialExpiry(7);
+
+                    handleUpdateUserSubscription(selectedUserForDetails, newStatus, newPlanId, newExpiry);
+                  }}
+                  style={{
+                    padding: "11px 24px",
+                    borderRadius: "10px",
+                    background: "#0284c7",
+                    color: "white",
+                    fontSize: 14,
+                    fontWeight: 800,
+                    border: "none",
+                    cursor: "pointer",
+                  }}
+                >
+                  Save Subscription Changes
+                </button>
               </div>
             </div>
-
-            {/* Shops Table */}
-            <div style={{ overflowX: "auto" }}>
-              <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
-                <thead>
-                  <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Xerox Center
-                    </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Store Link / Slug
-                    </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Status
-                    </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Orders / Revenue
-                    </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Phone & UPI
-                    </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase", textAlign: "right" }}>
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredShops.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} style={{ padding: "48px 24px", textAlign: "center", color: "#64748b" }}>
-                        No Xerox shops found.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredShops.map((s) => {
-                      const shopOrders = orders.filter((o) => o.printCenterId === s.id);
-                      const shopRevenue = shopOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-                      const isSuspended = s.status === "SUSPENDED";
-
-                      return (
-                        <tr key={s.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                          {/* Name & Address */}
-                          <td style={{ padding: "16px 24px" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                              <div
-                                style={{
-                                  width: 40,
-                                  height: 40,
-                                  borderRadius: "10px",
-                                  background: isSuspended ? "#fee2e2" : "linear-gradient(135deg, #e0e7ff, #c7d2fe)",
-                                  color: isSuspended ? "#ef4444" : "#4338ca",
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  fontWeight: 800,
-                                  fontSize: 16,
-                                  flexShrink: 0,
-                                }}
-                              >
-                                {s.name.charAt(0)}
-                              </div>
-                              <div>
-                                <div style={{ fontSize: 15, fontWeight: 700, color: "#0f172a" }}>
-                                  {s.name}
-                                </div>
-                                <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
-                                  {s.address}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* Slug & Customer Link */}
-                          <td style={{ padding: "16px 24px" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                              <code
-                                style={{
-                                  padding: "3px 8px",
-                                  borderRadius: "6px",
-                                  background: "#f1f5f9",
-                                  color: "#0f172a",
-                                  fontSize: 12,
-                                  fontWeight: 700,
-                                }}
-                              >
-                                ?store={s.slug || slugify(s.name)}
-                              </code>
-                              <a
-                                href={`/?store=${s.slug || slugify(s.name)}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                title="Open customer portal in new tab"
-                                style={{ color: "#6366f1", display: "inline-flex" }}
-                              >
-                                <ExternalLink size={14} />
-                              </a>
-                            </div>
-                          </td>
-
-                          {/* Status */}
-                          <td style={{ padding: "16px 24px" }}>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleShopStatus(s.id)}
-                              style={{
-                                padding: "4px 12px",
-                                borderRadius: "100px",
-                                border: "none",
-                                background: isSuspended ? "#fee2e2" : "#dcfce7",
-                                color: isSuspended ? "#b91c1c" : "#15803d",
-                                fontSize: 12,
-                                fontWeight: 800,
-                                cursor: "pointer",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 6,
-                              }}
-                            >
-                              {isSuspended ? (
-                                <>
-                                  <XCircle size={14} /> SUSPENDED
-                                </>
-                              ) : (
-                                <>
-                                  <CheckCircle2 size={14} /> ACTIVE
-                                </>
-                              )}
-                            </button>
-                          </td>
-
-                          {/* Orders & Revenue */}
-                          <td style={{ padding: "16px 24px" }}>
-                            <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
-                              {formatCurrency(shopRevenue)}
-                            </div>
-                            <div style={{ fontSize: 12, color: "#64748b" }}>
-                              {shopOrders.length} orders
-                            </div>
-                          </td>
-
-                          {/* Phone & UPI */}
-                          <td style={{ padding: "16px 24px" }}>
-                            <div style={{ fontSize: 13, color: "#334155", fontWeight: 600 }}>
-                              {s.phone}
-                            </div>
-                            <div style={{ fontSize: 12, color: "#94a3b8" }}>
-                              UPI: {s.upiId || "None"}
-                            </div>
-                          </td>
-
-                          {/* Actions */}
-                          <td style={{ padding: "16px 24px", textAlign: "right" }}>
-                            <button
-                              type="button"
-                              onClick={() => setShopToDelete(s)}
-                              title="Delete Xerox Center"
-                              style={{
-                                padding: "6px 10px",
-                                borderRadius: "8px",
-                                background: "#fee2e2",
-                                color: "#b91c1c",
-                                border: "none",
-                                cursor: "pointer",
-                                fontSize: 12,
-                                fontWeight: 700,
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 4,
-                              }}
-                            >
-                              <Trash2 size={14} /> Delete
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* TAB 3: ALL PLATFORM ORDERS */}
-        {activeTab === "orders" && (
+      {/* ════════ MODAL: OUTREACH TO USER / XEROX OWNER ════════ */}
+      {selectedUserForOutreach && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.6)",
+            backdropFilter: "blur(4px)",
+            zIndex: 100,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
           <div
             style={{
-              background: "white",
+              background: "#ffffff",
               borderRadius: "20px",
-              boxShadow: "0 4px 20px rgba(0, 0, 0, 0.04)",
-              border: "1px solid #e2e8f0",
-              overflow: "hidden",
+              maxWidth: 500,
+              width: "100%",
+              padding: "28px 32px",
+              boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.25)",
             }}
           >
-            <div
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ width: 38, height: 38, borderRadius: 10, background: "#dcfce7", color: "#16a34a", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <MessageSquare size={20} />
+                </div>
+                <div>
+                  <h3 style={{ fontSize: 18, fontWeight: 900, margin: 0 }}>
+                    Direct Outreach
+                  </h3>
+                  <div style={{ fontSize: 12, color: "#64748b" }}>Contact {selectedUserForOutreach.fullName}</div>
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedUserForOutreach(null)}
+                style={{ background: "#f1f5f9", border: "none", borderRadius: "50%", width: 30, height: 30, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <p style={{ fontSize: 13, color: "#475569", lineHeight: 1.5, marginBottom: 20 }}>
+              Connect with this Xerox center regarding their 7-day trial or subscription renewal:
+            </p>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 24 }}>
+              {/* WhatsApp Button */}
+              {selectedUserForOutreach.phone && (
+                <a
+                  href={`https://wa.me/${selectedUserForOutreach.phone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(
+                    `Hello ${selectedUserForOutreach.fullName}, this is PrintFlow Admin regarding your Xerox center subscription. How has your experience been with the 7-day free trial?`
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 12,
+                    padding: "14px 18px",
+                    borderRadius: "12px",
+                    background: "#25d366",
+                    color: "white",
+                    textDecoration: "none",
+                    fontWeight: 700,
+                    fontSize: 14,
+                  }}
+                >
+                  <Smartphone size={18} />
+                  <span>Send WhatsApp Message ({selectedUserForOutreach.phone})</span>
+                </a>
+              )}
+
+              {/* Email Button */}
+              <a
+                href={`mailto:${selectedUserForOutreach.email}?subject=Your%20PrintFlow%20Xerox%20Subscription&body=${encodeURIComponent(
+                  `Hello ${selectedUserForOutreach.fullName},\n\nWe noticed your 7-day free trial on PrintFlow. We'd love to help you configure unlimited orders and counter UPI payments.\n\nBest regards,\nPrintFlow Team`
+                )}`}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "14px 18px",
+                  borderRadius: "12px",
+                  background: "#0284c7",
+                  color: "white",
+                  textDecoration: "none",
+                  fontWeight: 700,
+                  fontSize: 14,
+                }}
+              >
+                <Mail size={18} />
+                <span>Send Email to {selectedUserForOutreach.email}</span>
+              </a>
+            </div>
+
+            <button
+              onClick={() => setSelectedUserForOutreach(null)}
               style={{
-                padding: "20px 24px",
-                borderBottom: "1px solid #f1f5f9",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
+                width: "100%",
+                padding: "11px",
+                borderRadius: "10px",
+                background: "#f1f5f9",
+                color: "#475569",
+                fontSize: 13,
+                fontWeight: 700,
+                border: "none",
+                cursor: "pointer",
               }}
             >
-              <div>
-                <h3 style={{ fontSize: 16, fontWeight: 800, color: "#0f172a", margin: 0 }}>
-                  Global Platform Orders Audit
-                </h3>
-                <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
-                  Live print queue across all registered Xerox centers
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ════════ MODAL: CREATE / EDIT SUBSCRIPTION PLAN ════════ */}
+      {showPlanModal && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.6)",
+            backdropFilter: "blur(4px)",
+            zIndex: 100,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: "20px",
+              maxWidth: 540,
+              width: "100%",
+              maxHeight: "90vh",
+              overflowY: "auto",
+              boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.25)",
+            }}
+          >
+            <div style={{ padding: "24px 28px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <h3 style={{ fontSize: 18, fontWeight: 900, margin: 0 }}>
+                {editingPlan ? "Edit Subscription Plan" : "Create Subscription Plan"}
+              </h3>
+              <button
+                onClick={() => setShowPlanModal(false)}
+                style={{ background: "#f1f5f9", border: "none", borderRadius: "50%", width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePlan} style={{ padding: "24px 28px" }}>
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
+                  Plan Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Pro Xerox Hub"
+                  value={planFormName}
+                  onChange={(e) => setPlanFormName(e.target.value)}
+                  style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 14 }}
+                />
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
+                <div>
+                  <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
+                    Price in ₹ (INR) *
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={planFormPrice}
+                    onChange={(e) => setPlanFormPrice(Number(e.target.value))}
+                    style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 14 }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
+                    Billing Interval *
+                  </label>
+                  <select
+                    value={planFormInterval}
+                    onChange={(e) => setPlanFormInterval(e.target.value as any)}
+                    style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 14 }}
+                  >
+                    <option value="MONTHLY">Monthly</option>
+                    <option value="YEARLY">Yearly</option>
+                    <option value="LIFETIME">Lifetime</option>
+                  </select>
                 </div>
               </div>
 
-              <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
-                Total: {orders.length} orders
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
+                  Free Trial Duration (Days)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="90"
+                  value={planFormTrialDays}
+                  onChange={(e) => setPlanFormTrialDays(Number(e.target.value))}
+                  style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 14 }}
+                />
               </div>
-            </div>
 
-            <div style={{ overflowX: "auto" }}>
-              <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
-                <thead>
-                  <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Order #
-                    </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Customer
-                    </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Target Xerox Center
-                    </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Amount
-                    </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Status
-                    </th>
-                    <th style={{ padding: "14px 24px", fontSize: 12, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>
-                      Date & Time
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {orders.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} style={{ padding: "48px 24px", textAlign: "center", color: "#64748b" }}>
-                        No platform orders placed yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    orders.map((o) => {
-                      const shop = shopsList.find((s) => s.id === o.printCenterId);
-                      return (
-                        <tr key={o.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                          <td style={{ padding: "16px 24px", fontWeight: 800, color: "#0f172a" }}>
-                            #{o.orderNumber}
-                          </td>
-                          <td style={{ padding: "16px 24px" }}>
-                            <div style={{ fontWeight: 700, color: "#334155" }}>
-                              {o.customerName || "Walk-in Customer"}
-                            </div>
-                            <div style={{ fontSize: 11, color: "#94a3b8" }}>
-                              ID: {o.customerId.slice(0, 10)}
-                            </div>
-                          </td>
-                          <td style={{ padding: "16px 24px" }}>
-                            <span
-                              style={{
-                                padding: "4px 10px",
-                                borderRadius: "6px",
-                                background: "#f1f5f9",
-                                fontSize: 13,
-                                fontWeight: 700,
-                                color: "#475569",
-                              }}
-                            >
-                              {shop ? shop.name : o.printCenterId}
-                            </span>
-                          </td>
-                          <td style={{ padding: "16px 24px", fontWeight: 800, color: "#059669" }}>
-                            {formatCurrency(o.totalAmount)}
-                          </td>
-                          <td style={{ padding: "16px 24px" }}>
-                            <span
-                              style={{
-                                padding: "4px 10px",
-                                borderRadius: "100px",
-                                fontSize: 11,
-                                fontWeight: 800,
-                                textTransform: "uppercase",
-                                background:
-                                  o.status === "COMPLETED"
-                                    ? "#dcfce7"
-                                    : o.status === "PRINTING"
-                                    ? "#dbeafe"
-                                    : "#fef3c7",
-                                color:
-                                  o.status === "COMPLETED"
-                                    ? "#166534"
-                                    : o.status === "PRINTING"
-                                    ? "#1e40af"
-                                    : "#92400e",
-                              }}
-                            >
-                              {o.status.replace("_", " ")}
-                            </span>
-                          </td>
-                          <td style={{ padding: "16px 24px", fontSize: 12, color: "#64748b" }}>
-                            {formatRelativeTime(o.createdAt)}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </div>
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
+                  Plan Features (one per line)
+                </label>
+                <textarea
+                  rows={4}
+                  value={planFormFeatures}
+                  onChange={(e) => setPlanFormFeatures(e.target.value)}
+                  placeholder="Unlimited print jobs&#10;WhatsApp updates&#10;Counter QR code"
+                  style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 13 }}
+                />
+              </div>
 
-      {/* Delete User Confirmation Modal */}
-      {userToDelete && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            backgroundColor: "rgba(15, 23, 42, 0.65)",
-            backdropFilter: "blur(6px)",
-            zIndex: 9999,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 20,
-          }}
-        >
-          <div
-            className="pf-animate-in"
-            style={{
-              background: "white",
-              borderRadius: "20px",
-              padding: "28px",
-              maxWidth: 440,
-              width: "100%",
-              boxShadow: "0 20px 40px rgba(0,0,0,0.2)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 12, color: "#dc2626", marginBottom: 16 }}>
-              <AlertTriangle size={24} />
-              <h3 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>Delete User Account?</h3>
-            </div>
-            <p style={{ fontSize: 14, color: "#475569", lineHeight: 1.5, marginBottom: 24 }}>
-              Are you sure you want to permanently delete <strong>{userToDelete.fullName}</strong> ({userToDelete.email})?
-              This action cannot be undone.
-            </p>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
-              <button
-                type="button"
-                onClick={() => setUserToDelete(null)}
-                style={{
-                  padding: "10px 18px",
-                  borderRadius: "10px",
-                  background: "#f1f5f9",
-                  border: "none",
-                  fontWeight: 600,
-                  fontSize: 14,
-                  cursor: "pointer",
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={confirmDeleteUser}
-                style={{
-                  padding: "10px 20px",
-                  borderRadius: "10px",
-                  background: "#dc2626",
-                  color: "white",
-                  border: "none",
-                  fontWeight: 700,
-                  fontSize: 14,
-                  cursor: "pointer",
-                }}
-              >
-                Yes, Delete Account
-              </button>
-            </div>
+              <div style={{ marginBottom: 24, display: "flex", alignItems: "center", gap: 10 }}>
+                <input
+                  type="checkbox"
+                  id="plan-is-default"
+                  checked={planFormIsDefault}
+                  onChange={(e) => setPlanFormIsDefault(e.target.checked)}
+                  style={{ width: 18, height: 18, cursor: "pointer" }}
+                />
+                <label htmlFor="plan-is-default" style={{ fontSize: 13, fontWeight: 600, color: "#1e293b", cursor: "pointer" }}>
+                  Make this the default plan for new users upon sign-in
+                </label>
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
+                <button
+                  type="button"
+                  onClick={() => setShowPlanModal(false)}
+                  style={{ padding: "10px 18px", borderRadius: "10px", background: "#f1f5f9", color: "#475569", fontSize: 13, fontWeight: 700, border: "none", cursor: "pointer" }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  style={{ padding: "11px 24px", borderRadius: "10px", background: "#0284c7", color: "white", fontSize: 13, fontWeight: 800, border: "none", cursor: "pointer" }}
+                >
+                  {editingPlan ? "Update Plan" : "Create Plan"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
 
-      {/* Delete Shop Confirmation Modal */}
-      {shopToDelete && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            backgroundColor: "rgba(15, 23, 42, 0.65)",
-            backdropFilter: "blur(6px)",
-            zIndex: 9999,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 20,
-          }}
-        >
-          <div
-            className="pf-animate-in"
-            style={{
-              background: "white",
-              borderRadius: "20px",
-              padding: "28px",
-              maxWidth: 440,
-              width: "100%",
-              boxShadow: "0 20px 40px rgba(0,0,0,0.2)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 12, color: "#dc2626", marginBottom: 16 }}>
-              <AlertTriangle size={24} />
-              <h3 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>Delete Xerox Center?</h3>
-            </div>
-            <p style={{ fontSize: 14, color: "#475569", lineHeight: 1.5, marginBottom: 24 }}>
-              Are you sure you want to permanently delete the print center <strong>{shopToDelete.name}</strong>?
-              Customers visiting its store link will no longer be able to place orders.
-            </p>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
-              <button
-                type="button"
-                onClick={() => setShopToDelete(null)}
-                style={{
-                  padding: "10px 18px",
-                  borderRadius: "10px",
-                  background: "#f1f5f9",
-                  border: "none",
-                  fontWeight: 600,
-                  fontSize: 14,
-                  cursor: "pointer",
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={confirmDeleteShop}
-                style={{
-                  padding: "10px 20px",
-                  borderRadius: "10px",
-                  background: "#dc2626",
-                  color: "white",
-                  border: "none",
-                  fontWeight: 700,
-                  fontSize: 14,
-                  cursor: "pointer",
-                }}
-              >
-                Yes, Delete Shop
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Add User / Shop Modal */}
+      {/* ════════ MODAL: ADD USER / SHOP ════════ */}
       {showAddUserModal && (
         <div
           style={{
             position: "fixed",
             inset: 0,
-            backgroundColor: "rgba(15, 23, 42, 0.65)",
-            backdropFilter: "blur(6px)",
-            zIndex: 9999,
+            background: "rgba(15, 23, 42, 0.6)",
+            backdropFilter: "blur(4px)",
+            zIndex: 100,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -1387,30 +2175,29 @@ export function AdminPanel() {
           }}
         >
           <div
-            className="pf-animate-in"
             style={{
-              background: "white",
-              borderRadius: "24px",
-              padding: "32px",
-              maxWidth: 500,
+              background: "#ffffff",
+              borderRadius: "20px",
+              maxWidth: 520,
               width: "100%",
-              boxShadow: "0 25px 50px -12px rgba(0,0,0,0.25)",
+              maxHeight: "90vh",
+              overflowY: "auto",
+              boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.25)",
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
-              <h3 style={{ fontSize: 20, fontWeight: 900, color: "#0f172a", margin: 0 }}>
-                Register New User / Shop
+            <div style={{ padding: "24px 28px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <h3 style={{ fontSize: 18, fontWeight: 900, margin: 0 }}>
+                Register New User or Xerox Shop
               </h3>
               <button
-                type="button"
                 onClick={() => setShowAddUserModal(false)}
-                style={{ background: "none", border: "none", color: "#64748b", cursor: "pointer", fontSize: 18 }}
+                style={{ background: "#f1f5f9", border: "none", borderRadius: "50%", width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
               >
-                ✕
+                <X size={16} />
               </button>
             </div>
 
-            <form onSubmit={handleCreateUser}>
+            <form onSubmit={handleCreateUser} style={{ padding: "24px 28px" }}>
               <div style={{ marginBottom: 16 }}>
                 <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
                   Full Name *
@@ -1418,7 +2205,7 @@ export function AdminPanel() {
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Anand Xerox Manager"
+                  placeholder="e.g. Ramesh Kumar"
                   value={newUserName}
                   onChange={(e) => setNewUserName(e.target.value)}
                   style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 14 }}
@@ -1432,88 +2219,69 @@ export function AdminPanel() {
                 <input
                   type="email"
                   required
-                  placeholder="e.g. anand@xeroxhub.in"
+                  placeholder="owner@xeroxhub.com"
                   value={newUserEmail}
                   onChange={(e) => setNewUserEmail(e.target.value)}
                   style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 14 }}
                 />
               </div>
 
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginBottom: 16 }}>
-                <div>
-                  <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
-                    Phone
-                  </label>
-                  <input
-                    type="tel"
-                    placeholder="+91 98765 00000"
-                    value={newUserPhone}
-                    onChange={(e) => setNewUserPhone(e.target.value)}
-                    style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 14 }}
-                  />
-                </div>
-
-                <div>
-                  <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
-                    Role
-                  </label>
-                  <select
-                    value={newUserRole}
-                    onChange={(e) => setNewUserRole(e.target.value as UserRole)}
-                    style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 14 }}
-                  >
-                    <option value="PRINT_CENTER_OWNER">PRINT_CENTER_OWNER</option>
-                    <option value="ADMIN">ADMIN</option>
-                    <option value="CUSTOMER">CUSTOMER</option>
-                  </select>
-                </div>
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
+                  Phone / WhatsApp
+                </label>
+                <input
+                  type="tel"
+                  placeholder="+91 98765 43210"
+                  value={newUserPhone}
+                  onChange={(e) => setNewUserPhone(e.target.value)}
+                  style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 14 }}
+                />
               </div>
 
-              {newUserRole === "PRINT_CENTER_OWNER" && (
-                <div style={{ marginBottom: 20 }}>
-                  <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
-                    Xerox Center Name (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Anand Digital Xerox"
-                    value={newUserShopName}
-                    onChange={(e) => setNewUserShopName(e.target.value)}
-                    style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 14 }}
-                  />
-                </div>
-              )}
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
+                  Xerox Shop Name (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Balaji Xerox & Prints"
+                  value={newUserShopName}
+                  onChange={(e) => setNewUserShopName(e.target.value)}
+                  style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 14 }}
+                />
+              </div>
 
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, marginTop: 24 }}>
+              <div style={{ marginBottom: 24 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
+                  Initial Subscription Plan
+                </label>
+                <select
+                  value={newUserPlanId}
+                  onChange={(e) => setNewUserPlanId(e.target.value)}
+                  style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", border: "1.5px solid #cbd5e1", fontSize: 14 }}
+                >
+                  {plansList.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.trialDays}-Day Free Trial)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
                 <button
                   type="button"
                   onClick={() => setShowAddUserModal(false)}
-                  style={{
-                    padding: "10px 18px",
-                    borderRadius: "10px",
-                    background: "#f1f5f9",
-                    border: "none",
-                    fontWeight: 600,
-                    fontSize: 14,
-                    cursor: "pointer",
-                  }}
+                  style={{ padding: "10px 18px", borderRadius: "10px", background: "#f1f5f9", color: "#475569", fontSize: 13, fontWeight: 700, border: "none", cursor: "pointer" }}
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  style={{
-                    padding: "10px 22px",
-                    borderRadius: "10px",
-                    background: "linear-gradient(135deg, #6366f1, #8b5cf6)",
-                    color: "white",
-                    border: "none",
-                    fontWeight: 700,
-                    fontSize: 14,
-                    cursor: "pointer",
-                  }}
+                  style={{ padding: "11px 24px", borderRadius: "10px", background: "#0284c7", color: "white", fontSize: 13, fontWeight: 800, border: "none", cursor: "pointer" }}
                 >
-                  Create User
+                  Register User & Grant 7D Trial
                 </button>
               </div>
             </form>

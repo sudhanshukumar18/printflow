@@ -9,6 +9,7 @@ import React, { createContext, useContext, useState, useCallback, useEffect } fr
 import type { User, UserRole } from "@/lib/types";
 import { DEMO_USERS } from "@/lib/mock-data";
 import { isUserAdmin, DEFAULT_ALL_USERS, saveUser } from "@/lib/multi-shop";
+import { calculateTrialExpiry } from "@/lib/subscription";
 
 interface AuthContextType {
   user: User | null;
@@ -132,12 +133,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setIsLoading(true);
       await new Promise((resolve) => setTimeout(resolve, 800));
 
+      const isAdminUser = isUserAdmin({ email, fullName: name, id: "", role, createdAt: "", updatedAt: "" });
+      const trialDays = 7;
+
       const newUser: User = {
         id: `user_${Date.now()}`,
         fullName: name,
         email,
         role,
         printCenterId: role === "PRINT_CENTER_OWNER" ? `center_${Date.now()}` : null,
+        subscriptionStatus: isAdminUser ? "ACTIVE" : "TRIAL",
+        subscriptionPlanId: isAdminUser ? "admin_unlimited" : "plan_trial_7d",
+        subscriptionPlanName: isAdminUser ? "Platform SuperAdmin" : "7-Day Free Starter Trial",
+        trialEndsAt: isAdminUser ? undefined : calculateTrialExpiry(trialDays),
+        subscriptionEndsAt: isAdminUser ? new Date(Date.now() + 3650 * 86400000).toISOString() : calculateTrialExpiry(trialDays),
+        lastActiveAt: new Date().toISOString(),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };

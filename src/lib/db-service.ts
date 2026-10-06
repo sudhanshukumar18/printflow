@@ -18,13 +18,15 @@ import {
   orderBy,
 } from "firebase/firestore";
 import { db } from "./firebase";
-import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus } from "./types";
+import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus, SubscriptionPlan, SubscriptionStatus } from "./types";
 import { slugify, SOLE_ADMIN_EMAIL } from "./multi-shop";
+import { calculateTrialExpiry, DEFAULT_SUBSCRIPTION_PLANS } from "./subscription";
 
 const USERS_COL = "users";
 const SHOPS_COL = "shops";
 const ORDERS_COL = "orders";
 const ORDER_ITEMS_COL = "order_items";
+const PLANS_COL = "subscription_plans";
 
 // ── USER OPERATIONS ──
 
@@ -32,16 +34,34 @@ export async function saveUserToDB(user: User): Promise<User> {
   try {
     const userRef = doc(db, USERS_COL, user.id);
     const now = new Date().toISOString();
-    const finalRole: UserRole =
-      user.email?.toLowerCase().trim() === SOLE_ADMIN_EMAIL.toLowerCase()
-        ? "ADMIN"
-        : user.role === "ADMIN"
-        ? "PRINT_CENTER_OWNER"
-        : user.role;
+    const isAdminUser = user.email?.toLowerCase().trim() === SOLE_ADMIN_EMAIL.toLowerCase();
+    const finalRole: UserRole = isAdminUser
+      ? "ADMIN"
+      : user.role === "ADMIN"
+      ? "PRINT_CENTER_OWNER"
+      : user.role;
+
+    // Automatic 7-Day Free Trial Assignment on Sign-In
+    const subscriptionStatus: SubscriptionStatus =
+      user.subscriptionStatus || (isAdminUser ? "ACTIVE" : "TRIAL");
+    const trialEndsAt =
+      user.trialEndsAt || (isAdminUser ? undefined : calculateTrialExpiry(7));
+    const subscriptionEndsAt =
+      user.subscriptionEndsAt || (isAdminUser ? new Date(Date.now() + 3650 * 86400000).toISOString() : trialEndsAt);
+    const subscriptionPlanId =
+      user.subscriptionPlanId || (isAdminUser ? "admin_unlimited" : "plan_trial_7d");
+    const subscriptionPlanName =
+      user.subscriptionPlanName || (isAdminUser ? "Platform SuperAdmin" : "7-Day Free Starter Trial");
 
     const data: User = {
       ...user,
       role: finalRole,
+      subscriptionStatus,
+      subscriptionPlanId,
+      subscriptionPlanName,
+      trialEndsAt,
+      subscriptionEndsAt,
+      lastActiveAt: now,
       updatedAt: now,
       createdAt: user.createdAt || now,
     };
@@ -118,6 +138,11 @@ export async function saveShopToDB(shop: PrintCenter): Promise<PrintCenter> {
     const data: PrintCenter = {
       ...shop,
       slug: cleanSlug,
+      subscriptionStatus: shop.subscriptionStatus || "TRIAL",
+      subscriptionPlanId: shop.subscriptionPlanId || "plan_trial_7d",
+      subscriptionPlanName: shop.subscriptionPlanName || "7-Day Free Starter Trial",
+      trialEndsAt: shop.trialEndsAt || calculateTrialExpiry(7),
+      subscriptionEndsAt: shop.subscriptionEndsAt || calculateTrialExpiry(7),
       updatedAt: now,
       createdAt: shop.createdAt || now,
     };
@@ -391,5 +416,90 @@ export function purgeLegacyDemoData(): void {
     }
   } catch (err) {
     console.warn("Could not purge legacy fake data:", err);
+  }
+}
+
+// ── SUBSCRIPTION PLANS & STATUS DB OPERATIONS ──
+
+export async function saveSubscriptionPlanToDB(plan: SubscriptionPlan): Promise<SubscriptionPlan> {
+  try {
+    const planRef = doc(db, PLANS_COL, plan.id);
+    const now = new Date().toISOString();
+    const data: SubscriptionPlan = {
+      ...plan,
+      updatedAt: now,
+      createdAt: plan.createdAt || now,
+    };
+    await setDoc(planRef, data, { merge: true });
+    return data;
+  } catch (error) {
+    console.error("Error saving subscription plan to Firestore:", error);
+    return plan;
+  }
+}
+
+export async function getAllSubscriptionPlansFromDB(): Promise<SubscriptionPlan[]> {
+  try {
+    const snap = await getDocs(collection(db, PLANS_COL));
+    if (snap.empty) {
+      // Seed default plans into Firestore if empty
+      for (const p of DEFAULT_SUBSCRIPTION_PLANS) {
+        await setDoc(doc(db, PLANS_COL, p.id), p);
+      }
+      return DEFAULT_SUBSCRIPTION_PLANS;
+    }
+    const plans: SubscriptionPlan[] = [];
+    snap.forEach((d) => {
+      plans.push(d.data() as SubscriptionPlan);
+    });
+    return plans.sort((a, b) => a.price - b.price);
+  } catch (error) {
+    console.error("Error getting subscription plans from Firestore:", error);
+    return DEFAULT_SUBSCRIPTION_PLANS;
+  }
+}
+
+export async function deleteSubscriptionPlanFromDB(planId: string): Promise<boolean> {
+  try {
+    const planRef = doc(db, PLANS_COL, planId);
+    await deleteDoc(planRef);
+    return true;
+  } catch (error) {
+    console.error("Error deleting subscription plan from Firestore:", error);
+    return false;
+  }
+}
+
+export async function updateUserSubscriptionInDB(
+  userId: string,
+  data: Partial<User>
+): Promise<boolean> {
+  try {
+    const userRef = doc(db, USERS_COL, userId);
+    await updateDoc(userRef, {
+      ...data,
+      updatedAt: new Date().toISOString(),
+    });
+    return true;
+  } catch (error) {
+    console.error("Error updating user subscription in Firestore:", error);
+    return false;
+  }
+}
+
+export async function updateShopSubscriptionInDB(
+  shopId: string,
+  data: Partial<PrintCenter>
+): Promise<boolean> {
+  try {
+    const shopRef = doc(db, SHOPS_COL, shopId);
+    await updateDoc(shopRef, {
+      ...data,
+      updatedAt: new Date().toISOString(),
+    });
+    return true;
+  } catch (error) {
+    console.error("Error updating shop subscription in Firestore:", error);
+    return false;
   }
 }

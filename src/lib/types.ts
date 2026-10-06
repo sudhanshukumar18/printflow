@@ -5,6 +5,29 @@
 // ── Roles ──
 export type UserRole = "CUSTOMER" | "PRINT_CENTER_OWNER" | "ADMIN";
 
+// ── Subscription System ──
+export type SubscriptionStatus =
+  | "TRIAL"
+  | "ACTIVE"
+  | "MANUAL"
+  | "PENDING"
+  | "EXPIRED"
+  | "LOCKED";
+
+export interface SubscriptionPlan {
+  id: string;
+  name: string;
+  description: string;
+  price: number; // in INR (₹)
+  interval: "MONTHLY" | "YEARLY" | "LIFETIME";
+  trialDays: number; // default e.g. 7 days
+  features: string[];
+  isDefault?: boolean;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 // ── User ──
 export interface User {
   id: string;
@@ -14,6 +37,14 @@ export interface User {
   role: UserRole;
   printCenterId?: string | null;
   avatarUrl?: string;
+  // Subscription & Trial Tracking
+  subscriptionStatus?: SubscriptionStatus;
+  subscriptionPlanId?: string;
+  subscriptionPlanName?: string;
+  trialEndsAt?: string;
+  subscriptionEndsAt?: string;
+  lastActiveAt?: string;
+  adminNotes?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -28,6 +59,12 @@ export interface PrintCenter {
   phone: string;
   upiId?: string;
   status: "ACTIVE" | "INACTIVE" | "SUSPENDED";
+  // Subscription & Trial Tracking
+  subscriptionStatus?: SubscriptionStatus;
+  subscriptionPlanId?: string;
+  subscriptionPlanName?: string;
+  trialEndsAt?: string;
+  subscriptionEndsAt?: string;
   createdAt: string;
   updatedAt: string;
 }
