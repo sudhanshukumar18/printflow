@@ -960,3 +960,44 @@ body {
 .pf-animate-in-delay-3 { animation-delay: 0.15s; opacity: 0; }
 .pf-animate-in-delay-4 { animation-delay: 0.2s; opacity: 0; }
 .pf-animate-in-delay-5 { animation-delay: 0.25s; opacity: 0; }
+
+/* ── Trial Nav Toggle & Dropdown Animation ── */
+.pf-trial-nav-toggle {
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pf-trial-nav-toggle:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px -2px rgba(59, 130, 246, 0.25) !important;
+  border-color: rgba(59, 130, 246, 0.6) !important;
+}
+
+.pf-trial-nav-toggle:active {
+  transform: translateY(0);
+}
+
+.pf-mobile-menu-btn {
+  display: none !important;
+}
+
+@media (max-width: 768px) {
+  .pf-mobile-menu-btn {
+    display: inline-flex !important;
+  }
+}
+
+@keyframes dropdownSlide {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.pf-dropdown-animate {
+  animation: dropdownSlide 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+

@@ -3,9 +3,9 @@
 import { useEffect } from "react";
 import { useUser } from "@clerk/nextjs";
 import { useAuth } from "@/contexts/auth-context";
-import type { UserRole, User } from "@/lib/types";
-import { saveUser, getAllShops, getAllUsers, isUserAdmin } from "@/lib/multi-shop";
-import { saveUserToDB } from "@/lib/db-service";
+import type { UserRole, User, PrintCenter } from "@/lib/types";
+import { saveUser, saveShop, getAllShops, getAllUsers, isUserAdmin, slugify } from "@/lib/multi-shop";
+import { saveUserToDB, saveShopToDB } from "@/lib/db-service";
 
 export function ClerkAuthSync() {
   const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
@@ -56,14 +56,61 @@ function ClerkAuthSyncInternal() {
           (s.id === "center_001" && (email.toLowerCase() === "aeonslab@gmail.com" || email.toLowerCase() === "owner@quickprint.com"))
       );
 
-      const resolvedCenterId = existingShop ? existingShop.id : (role === "PRINT_CENTER_OWNER" ? null : null);
+      const trialExpiry = new Date();
+      trialExpiry.setDate(trialExpiry.getDate() + 7);
+
+      let resolvedCenterId = existingShop ? existingShop.id : null;
+
+      // Auto-provision default starter shop for new shop owners without showing onboarding modal
+      if (role === "PRINT_CENTER_OWNER" && !existingShop) {
+        const ownerDisplayName = clerkUser.fullName || clerkUser.firstName || "Shop Owner";
+        const autoShopName = clerkUser.fullName
+          ? `${clerkUser.fullName}'s Xerox & Print Center`
+          : "QuickPrint Xerox Center";
+        const autoSlug = slugify(ownerDisplayName) || `shop-${clerkUser.id.slice(0, 6)}`;
+        const starterShop: PrintCenter = {
+          id: `center_${clerkUser.id.replace(/[^a-zA-Z0-9]/g, "_")}`,
+          ownerId: clerkUser.id,
+          name: autoShopName,
+          slug: autoSlug,
+          address: "Shop Location (Set in Settings)",
+          phone: clerkUser.primaryPhoneNumber?.phoneNumber || "+91 98765 43210",
+          upiId: "quickprint@okhdfcbank",
+          status: "ACTIVE",
+          subscriptionStatus: "TRIAL",
+          subscriptionPlanName: "7-Day Free Starter Trial",
+          trialEndsAt: trialExpiry.toISOString(),
+          subscriptionEndsAt: trialExpiry.toISOString(),
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+
+        saveShop(starterShop);
+        saveShopToDB(starterShop).catch((err) => console.error("Firestore shop sync error:", err));
+        resolvedCenterId = starterShop.id;
+
+        try {
+          if (!localStorage.getItem("printflow_shop_info")) {
+            localStorage.setItem(
+              "printflow_shop_info",
+              JSON.stringify({
+                name: autoShopName,
+                slug: autoSlug,
+                ownerName: ownerDisplayName,
+                phone: starterShop.phone,
+                address: starterShop.address,
+                upiId: starterShop.upiId,
+                openTime: "08:30",
+                closeTime: "21:00",
+              })
+            );
+          }
+        } catch {}
+      }
 
       // Check existing user to preserve subscription or assign 7-Day Free Trial
       const allUsers = getAllUsers();
       const existingUser = allUsers.find((u) => u.id === clerkUser.id || u.email.toLowerCase() === email.toLowerCase());
-
-      const trialExpiry = new Date();
-      trialExpiry.setDate(trialExpiry.getDate() + 7);
 
       const subscriptionStatus =
         existingUser?.subscriptionStatus || (isSoleAdmin ? "ACTIVE" : "TRIAL");

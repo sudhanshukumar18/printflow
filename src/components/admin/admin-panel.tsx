@@ -8,10 +8,12 @@ import {
   Sliders, Tag, History, Headphones, Settings, Plus, Edit,
   Trash2, ExternalLink, RefreshCw, Clock, Store, Phone,
   Mail, Check, X, ChevronRight, ArrowLeft, Bell, Sparkles,
-  Send, Smartphone, IndianRupee, Layers, UserCheck, ShieldAlert
+  Send, Smartphone, IndianRupee, Layers, UserCheck, ShieldAlert,
+  HardDrive, Database
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
+import { CloudStorageManager } from "./cloud-storage-manager";
 import type { User, UserRole, PrintCenter, SubscriptionPlan, SubscriptionStatus } from "@/lib/types";
 import {
   getAllShops, saveShop, deleteShop, toggleShopStatus,
@@ -44,6 +46,7 @@ type AdminTab =
   | "promos"
   | "history"
   | "support"
+  | "storage"
   | "settings";
 
 type FilterStatus = "ALL" | "ACTIVE" | "TRIAL" | "PENDING" | "EXPIRED" | "LOCKED";
@@ -688,7 +691,7 @@ export function AdminPanel() {
             </div>
             <div>
               <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-                ACTIVE CLINICS
+                ACTIVE PRINT SHOPS
               </div>
               <div style={{ fontSize: 30, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
                 {topMetrics.activeClinics}
@@ -775,7 +778,7 @@ export function AdminPanel() {
           </div>
         </div>
 
-        {/* Sub-tab Navigation Bar matching screenshot */}
+        {/* Sub-tab Navigation Bar */}
         <div
           style={{
             background: "#ffffff",
@@ -786,21 +789,21 @@ export function AdminPanel() {
             boxShadow: "0 2px 8px rgba(0,0,0,0.02)",
             display: "flex",
             alignItems: "center",
-            gap: 4,
-            overflowX: "auto",
-            scrollbarWidth: "none",
+            gap: 6,
+            flexWrap: "wrap",
           }}
         >
           {[
             { id: "users", label: `Users (${topMetrics.totalUsers})`, icon: Users },
-            { id: "analytics", label: "Clinic Analytics", icon: BarChart3 },
-            { id: "engagement", label: "Engagement", icon: Activity },
-            { id: "expiring", label: "Expiring Soon", icon: AlertTriangle, count: topMetrics.expiringSoon },
-            { id: "calendar", label: "Calendar", icon: Calendar },
-            { id: "broadcasts", label: "Broadcasts", icon: MessageSquare },
-            { id: "payments", label: "Payments", icon: CreditCard },
             { id: "plans", label: "Subscription Plans", icon: Sliders },
+            { id: "storage", label: "Cloud Storage", icon: HardDrive },
+            { id: "analytics", label: "Shop Analytics", icon: BarChart3 },
+            { id: "expiring", label: "Expiring Soon", icon: AlertTriangle, count: topMetrics.expiringSoon },
+            { id: "payments", label: "Payments", icon: CreditCard },
+            { id: "broadcasts", label: "Broadcasts", icon: MessageSquare },
             { id: "promos", label: "Promo Codes", icon: Tag },
+            { id: "calendar", label: "Calendar", icon: Calendar },
+            { id: "engagement", label: "Engagement", icon: Activity },
             { id: "history", label: "History", icon: History },
             { id: "support", label: "Support", icon: Headphones },
             { id: "settings", label: "Settings", icon: Settings },
@@ -1656,6 +1659,13 @@ export function AdminPanel() {
               <div style={{ fontSize: 32, fontWeight: 900, color: "#0f172a", marginTop: 6 }}>{shopsList.length}</div>
               <div style={{ fontSize: 12, color: "#0284c7", marginTop: 4 }}>{shopsList.filter((s) => s.status === "ACTIVE").length} active live portals</div>
             </div>
+          </div>
+        )}
+
+        {/* ════════ TAB: CLOUD STORAGE & RETENTION (ADMIN ONLY) ════════ */}
+        {activeTab === "storage" && (
+          <div style={{ background: "#ffffff", borderRadius: "18px", border: "1px solid #e2e8f0", padding: "28px" }}>
+            <CloudStorageManager showToast={setToastMessage} />
           </div>
         )}
 

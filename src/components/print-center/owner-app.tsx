@@ -5,7 +5,8 @@ import Link from "next/link";
 import {
   LayoutDashboard, Printer, Layers, BarChart3,
   Settings, Bell, LogOut, User, Store, Menu, X,
-  ShieldCheck, AlertTriangle, Lock, ShieldAlert
+  ShieldCheck, AlertTriangle, Lock, ShieldAlert,
+  Sparkles
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
@@ -17,7 +18,6 @@ import { OwnerAnalytics } from "./analytics/owner-analytics";
 import { OwnerSettings } from "./settings/owner-settings";
 import { NotificationsPanel } from "../notifications/notifications-panel";
 import { ClerkOwnerSidebarFooter } from "../auth/clerk-owner-profile";
-import { ShopOnboardingModal } from "./onboarding/shop-onboarding-modal";
 import { getShopForUser, getAllShops, isUserAdmin } from "@/lib/multi-shop";
 import { getDaysRemaining } from "@/lib/subscription";
 import type { PrintCenter } from "@/lib/types";
@@ -36,7 +36,7 @@ export function OwnerApp() {
   const { status, planName, daysRemaining, isExpired, isTrial, isReadOnly } = useSubscription();
 
   const [shopName, setShopName] = useState("QuickPrint Hub");
-  const [showOnboarding, setShowOnboarding] = useState(false);
+
 
   // Listen for read-only blocked mutation events
   useEffect(() => {
@@ -74,15 +74,6 @@ export function OwnerApp() {
     };
 
     loadShopInfo();
-
-    // Check if new user needs shop onboarding
-    if (user && user.role === "PRINT_CENTER_OWNER" && !user.printCenterId) {
-      const allShops = getAllShops();
-      const existing = allShops.find((s) => s.ownerId === user.id);
-      if (!existing) {
-        setShowOnboarding(true);
-      }
-    }
 
     const handleShopsUpdate = () => loadShopInfo();
     window.addEventListener("printflow:shops-updated", handleShopsUpdate);
@@ -327,44 +318,187 @@ export function OwnerApp() {
         </div>
       </aside>
 
-      {/* Top Bar (for Mobile & Desktop notifications) */}
+      {/* ── Top Slim Trial / Status Banner (Matching Aeonlab Reference) ── */}
+      {isTrial ? (
+        <div
+          style={{
+            background: "linear-gradient(90deg, #eff6ff 0%, #eef2ff 100%)",
+            borderBottom: "1px solid rgba(199, 210, 254, 0.7)",
+            padding: "8px 24px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            fontSize: 12.5,
+            color: "#3730a3",
+            fontWeight: 500,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: 6,
+                background: "rgba(99, 102, 241, 0.12)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#4f46e5",
+                flexShrink: 0,
+              }}
+            >
+              <Sparkles size={13} />
+            </div>
+            <span>
+              <strong style={{ fontWeight: 700, color: "#1e1b4b" }}>7-Day Free Starter Trial</strong>
+              {" — "}
+              Your trial is active ({daysRemaining} day{daysRemaining !== 1 ? "s" : ""} left). Full Xerox queue & POS access enabled.
+            </span>
+          </div>
+
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 800,
+              padding: "2px 8px",
+              borderRadius: 100,
+              background: "rgba(99, 102, 241, 0.1)",
+              color: "#4338ca",
+              letterSpacing: "0.03em",
+              flexShrink: 0,
+            }}
+          >
+            {daysRemaining}D REMAINING
+          </span>
+        </div>
+      ) : isExpired ? (
+        <div
+          style={{
+            background: "#fef2f2",
+            borderBottom: "1px solid #fecaca",
+            padding: "8px 24px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            fontSize: 12.5,
+            color: "#991b1b",
+            fontWeight: 500,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: 6,
+                background: "#fee2e2",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#dc2626",
+                flexShrink: 0,
+              }}
+            >
+              <Lock size={13} />
+            </div>
+            <span>
+              <strong style={{ fontWeight: 700 }}>Trial Expired (Read-Only)</strong>
+              {" — "}
+              Your 7-day trial has expired. Past orders are visible, but mutations are locked.
+            </span>
+          </div>
+
+          <Link
+            href="/admin"
+            style={{
+              fontSize: 11,
+              fontWeight: 800,
+              color: "#991b1b",
+              textDecoration: "underline",
+              flexShrink: 0,
+            }}
+          >
+            Activate Plan →
+          </Link>
+        </div>
+      ) : null}
+
+      {/* ── Top Navigation Bar (Clean & Proper, Only Notification Bell on Right) ── */}
       <header
         style={{
           position: "sticky",
           top: 0,
           zIndex: 30,
-          padding: "12px 24px",
-          background: "rgba(240, 244, 248, 0.8)",
-          backdropFilter: "blur(16px)",
+          padding: "10px 24px",
+          minHeight: 56,
+          background: "rgba(255, 255, 255, 0.8)",
+          backdropFilter: "blur(20px)",
+          WebkitBackdropFilter: "blur(20px)",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          borderBottom: "1px solid rgba(0, 0, 0, 0.04)",
+          borderBottom: "1px solid rgba(226, 232, 240, 0.8)",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          {/* Mobile hamburger menu toggle */}
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="pf-btn pf-btn-ghost pf-btn-icon"
-            style={{ display: "none" }}
+            className="pf-btn pf-btn-ghost pf-btn-icon pf-mobile-menu-btn"
+            title="Open navigation menu"
           >
             <Menu size={22} />
           </button>
-
-          <span style={{ fontSize: 16, fontWeight: 700, color: "var(--pf-text-primary)" }}>
-            {shopName} • Live Terminal
-          </span>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          {/* Notifications Button */}
           <button
             onClick={() => setShowNotifications(!showNotifications)}
             className="pf-btn pf-btn-ghost pf-btn-icon"
-            style={{ position: "relative" }}
+            style={{
+              position: "relative",
+              width: 38,
+              height: 38,
+              minWidth: 38,
+              minHeight: 38,
+              borderRadius: 12,
+              background: showNotifications ? "rgba(59, 130, 246, 0.1)" : "rgba(255, 255, 255, 0.9)",
+              border: "1px solid rgba(226, 232, 240, 0.9)",
+              color: showNotifications ? "var(--pf-blue-600)" : "var(--pf-text-secondary)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+              transition: "all 0.15s ease",
+              boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)",
+            }}
             title="Notifications"
           >
-            <Bell size={20} />
-            {unreadNotifs > 0 && <div className="pf-notif-dot" />}
+            <Bell size={19} />
+            {unreadNotifs > 0 && (
+              <span
+                style={{
+                  position: "absolute",
+                  top: -3,
+                  right: -3,
+                  minWidth: 17,
+                  height: 17,
+                  borderRadius: 9999,
+                  background: "#ef4444",
+                  color: "white",
+                  fontSize: 10,
+                  fontWeight: 800,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  padding: "0 4px",
+                  boxShadow: "0 0 0 2px white, 0 2px 6px rgba(239, 68, 68, 0.35)",
+                }}
+              >
+                {unreadNotifs > 9 ? "9+" : unreadNotifs}
+              </span>
+            )}
           </button>
         </div>
       </header>
@@ -372,18 +506,6 @@ export function OwnerApp() {
       {/* Notifications Panel */}
       {showNotifications && (
         <NotificationsPanel onClose={() => setShowNotifications(false)} />
-      )}
-
-      {/* Shop Onboarding Modal for New Xerox Owners */}
-      {showOnboarding && (
-        <ShopOnboardingModal
-          isOpen={showOnboarding}
-          onClose={() => setShowOnboarding(false)}
-          onCompleted={(newShop: PrintCenter) => {
-            setShopName(newShop.name);
-            setShowOnboarding(false);
-          }}
-        />
       )}
 
       {/* Blocked Action Alert Toast in Read-Only Mode */}
@@ -414,101 +536,6 @@ export function OwnerApp() {
         </div>
       )}
 
-      {/* Top Expiration / Trial Banner */}
-      {isExpired ? (
-        <div
-          style={{
-            background: "linear-gradient(90deg, #fef2f2 0%, #fff1f2 100%)",
-            borderBottom: "1.5px solid #fecaca",
-            padding: "12px 24px",
-            fontSize: 13,
-            color: "#991b1b",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 14,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span
-              style={{
-                padding: "3px 10px",
-                borderRadius: "6px",
-                background: "#fee2e2",
-                color: "#b91c1c",
-                fontWeight: 900,
-                fontSize: 11,
-                letterSpacing: "0.05em",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-              }}
-            >
-              <Lock size={12} />
-              TRIAL EXPIRED • READ-ONLY MODE
-            </span>
-            <span style={{ fontWeight: 600 }}>
-              Your 7-day free trial has expired. You can view all past orders, but mutations (accepting/printing jobs, changing services) are locked.
-            </span>
-          </div>
-
-          <Link
-            href="/admin"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              padding: "6px 14px",
-              borderRadius: "8px",
-              background: "#b91c1c",
-              color: "#ffffff",
-              fontSize: 12,
-              fontWeight: 800,
-              textDecoration: "none",
-            }}
-          >
-            <span>Activate Plan / Contact Admin</span>
-          </Link>
-        </div>
-      ) : isTrial ? (
-        <div
-          style={{
-            background: "linear-gradient(90deg, #eff6ff 0%, #ecfdf5 100%)",
-            borderBottom: "1px solid #bfdbfe",
-            padding: "9px 24px",
-            fontSize: 13,
-            color: "#1e40af",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 12,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span
-              style={{
-                padding: "2px 8px",
-                borderRadius: "100px",
-                background: "#dbeafe",
-                fontWeight: 800,
-                fontSize: 11,
-                color: "#1d4ed8",
-                letterSpacing: "0.04em",
-              }}
-            >
-              7-DAY FREE TRIAL
-            </span>
-            <span style={{ fontWeight: 600 }}>
-              Enjoy full Xerox platform features — {daysRemaining} days remaining on your trial.
-            </span>
-          </div>
-          <span style={{ fontSize: 12, color: "#059669", fontWeight: 700 }}>
-            Plan: {planName}
-          </span>
-        </div>
-      ) : null}
 
       {/* Main Content Area */}
       <main className="pf-container-wide" style={{ paddingTop: 20 }}>

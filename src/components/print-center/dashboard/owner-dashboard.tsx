@@ -248,7 +248,7 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
             title="Display or print shop counter QR code standee"
           >
             <QrCode size={15} />
-            <span>Counter QR</span>
+            <span>Counter QR Standee</span>
           </button>
         </div>
       </div>
@@ -595,6 +595,7 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
       {showStandeeModal && (
         <CounterStandeeModal
           customerUrl={customerUrl}
+          shopSlug={shopSlug}
           onClose={() => setShowStandeeModal(false)}
         />
       )}

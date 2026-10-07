@@ -6,9 +6,9 @@
 "use client";
 
 import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
-import type { User, UserRole } from "@/lib/types";
+import type { User, UserRole, PrintCenter } from "@/lib/types";
 import { DEMO_USERS } from "@/lib/mock-data";
-import { isUserAdmin, DEFAULT_ALL_USERS, saveUser } from "@/lib/multi-shop";
+import { isUserAdmin, DEFAULT_ALL_USERS, saveUser, saveShop, slugify } from "@/lib/multi-shop";
 import { calculateTrialExpiry } from "@/lib/subscription";
 
 interface AuthContextType {
@@ -135,13 +135,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const isAdminUser = isUserAdmin({ email, fullName: name, id: "", role, createdAt: "", updatedAt: "" });
       const trialDays = 7;
+      const userId = `user_${Date.now()}`;
+      const centerId = `center_${Date.now()}`;
+
+      if (role === "PRINT_CENTER_OWNER") {
+        const starterShop: PrintCenter = {
+          id: centerId,
+          ownerId: userId,
+          name: `${name}'s Xerox Center`,
+          slug: slugify(name) || `shop-${Date.now()}`,
+          address: "Shop Location (Set in Settings)",
+          phone: "+91 98765 43210",
+          upiId: "quickprint@okhdfcbank",
+          status: "ACTIVE",
+          subscriptionStatus: "TRIAL",
+          subscriptionPlanName: "7-Day Free Starter Trial",
+          trialEndsAt: calculateTrialExpiry(trialDays),
+          subscriptionEndsAt: calculateTrialExpiry(trialDays),
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        saveShop(starterShop);
+        try {
+          if (!localStorage.getItem("printflow_shop_info")) {
+            localStorage.setItem(
+              "printflow_shop_info",
+              JSON.stringify({
+                name: starterShop.name,
+                slug: starterShop.slug,
+                ownerName: name,
+                phone: starterShop.phone,
+                address: starterShop.address,
+                upiId: starterShop.upiId,
+                openTime: "08:30",
+                closeTime: "21:00",
+              })
+            );
+          }
+        } catch {}
+      }
 
       const newUser: User = {
-        id: `user_${Date.now()}`,
+        id: userId,
         fullName: name,
         email,
         role,
-        printCenterId: role === "PRINT_CENTER_OWNER" ? `center_${Date.now()}` : null,
+        printCenterId: role === "PRINT_CENTER_OWNER" ? centerId : null,
         subscriptionStatus: isAdminUser ? "ACTIVE" : "TRIAL",
         subscriptionPlanId: isAdminUser ? "admin_unlimited" : "plan_trial_7d",
         subscriptionPlanName: isAdminUser ? "Platform SuperAdmin" : "7-Day Free Starter Trial",
