@@ -9,11 +9,12 @@ import {
   Trash2, ExternalLink, RefreshCw, Clock, Store, Phone,
   Mail, Check, X, ChevronRight, ArrowLeft, Bell, Sparkles,
   Send, Smartphone, IndianRupee, Layers, UserCheck, ShieldAlert,
-  HardDrive, Database
+  HardDrive, Database, Zap, Unlock
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { CloudStorageManager } from "./cloud-storage-manager";
+import { PlatformSettingsManager } from "./platform-settings-manager";
 import type { User, UserRole, PrintCenter, SubscriptionPlan, SubscriptionStatus } from "@/lib/types";
 import {
   getAllShops, saveShop, deleteShop, toggleShopStatus,
@@ -66,6 +67,10 @@ export function AdminPanel() {
 
   // Modals & Active Selections
   const [selectedUserForDetails, setSelectedUserForDetails] = useState<User | null>(null);
+  const [showAssignPlanModal, setShowAssignPlanModal] = useState(false);
+  const [assignPlanId, setAssignPlanId] = useState("plan_pro_monthly");
+  const [assignPlanDays, setAssignPlanDays] = useState(30);
+  const [assignCustomExpiry, setAssignCustomExpiry] = useState("");
   const [selectedUserForOutreach, setSelectedUserForOutreach] = useState<User | null>(null);
   const [showAddUserModal, setShowAddUserModal] = useState(false);
   const [showPlanModal, setShowPlanModal] = useState(false);
@@ -300,10 +305,10 @@ export function AdminPanel() {
       ...targetUser,
       subscriptionStatus: newStatus,
       subscriptionPlanId: newPlanId,
-      subscriptionPlanName: planObj?.name || targetUser.subscriptionPlanName,
+      subscriptionPlanName: planObj?.name || targetUser.subscriptionPlanName || "Standard Plan",
       subscriptionEndsAt: newExpiryDate,
-      trialEndsAt: newStatus === "TRIAL" ? newExpiryDate : targetUser.trialEndsAt,
-      adminNotes: adminNotes ?? targetUser.adminNotes,
+      trialEndsAt: newStatus === "TRIAL" ? newExpiryDate : (targetUser.trialEndsAt || newExpiryDate),
+      adminNotes: adminNotes ?? targetUser.adminNotes ?? "",
       updatedAt: new Date().toISOString(),
     };
 
@@ -311,14 +316,21 @@ export function AdminPanel() {
     saveUser(updatedUser);
 
     // If user has a shop, sync shop subscription
-    if (targetUser.printCenterId) {
-      await updateShopSubscriptionInDB(targetUser.printCenterId, {
+    const userShop = getUserShop(targetUser);
+    const shopId = targetUser.printCenterId || userShop?.id;
+    if (shopId) {
+      const shopPayload: Partial<PrintCenter> = {
         subscriptionStatus: newStatus,
         subscriptionPlanId: newPlanId,
-        subscriptionPlanName: planObj?.name,
+        subscriptionPlanName: planObj?.name || targetUser.subscriptionPlanName || "Standard Plan",
         subscriptionEndsAt: newExpiryDate,
-        trialEndsAt: newStatus === "TRIAL" ? newExpiryDate : undefined,
-      });
+      };
+      if (newStatus === "TRIAL") {
+        shopPayload.trialEndsAt = newExpiryDate;
+      } else if (targetUser.trialEndsAt) {
+        shopPayload.trialEndsAt = targetUser.trialEndsAt;
+      }
+      await updateShopSubscriptionInDB(shopId, shopPayload);
     }
 
     showToast(`Updated subscription for ${targetUser.fullName}`);
@@ -966,7 +978,7 @@ export function AdminPanel() {
                         subscriptionEndsAt: u.subscriptionEndsAt,
                       });
                       const expiryDisplay = formatExpiryDisplay(u.subscriptionEndsAt || u.trialEndsAt);
-                      const isAdminAccount = u.email.toLowerCase() === SOLE_ADMIN_EMAIL.toLowerCase() || u.role === "ADMIN";
+                      const isAdminAccount = u.email.toLowerCase().trim() === SOLE_ADMIN_EMAIL.toLowerCase();
                       const initial = u.fullName ? u.fullName.charAt(0).toUpperCase() : u.email.charAt(0).toUpperCase();
 
                       return (
@@ -1669,8 +1681,13 @@ export function AdminPanel() {
           </div>
         )}
 
-        {/* ════════ TAB 5: ENGAGEMENT / CALENDAR / BROADCASTS / SETTINGS (PLACEHOLDERS) ════════ */}
-        {["engagement", "calendar", "broadcasts", "payments", "promos", "history", "support", "settings"].includes(activeTab) && (
+        {/* ════════ TAB: PLATFORM SETTINGS & CONFIGURATION (ADMIN ONLY) ════════ */}
+        {activeTab === "settings" && (
+          <PlatformSettingsManager showToast={setToastMessage} />
+        )}
+
+        {/* ════════ TAB 5: ENGAGEMENT / CALENDAR / BROADCASTS (PLACEHOLDERS) ════════ */}
+        {["engagement", "calendar", "broadcasts", "payments", "promos", "history", "support"].includes(activeTab) && (
           <div style={{ background: "#ffffff", borderRadius: "18px", border: "1px solid #e2e8f0", padding: "32px", textAlign: "center" }}>
             <div style={{ width: 56, height: 56, borderRadius: "16px", background: "#f0f9ff", color: "#0284c7", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 16 }}>
               {activeTab === "calendar" ? <Calendar size={28} /> : activeTab === "broadcasts" ? <MessageSquare size={28} /> : activeTab === "payments" ? <CreditCard size={28} /> : <Settings size={28} />}
@@ -1700,205 +1717,928 @@ export function AdminPanel() {
         )}
       </main>
 
-      {/* ════════ MODAL: USER DETAILS & SUBSCRIPTION MANAGEMENT ════════ */}
+      {/* ════════ DRAWER: USER DETAILS & SUBSCRIPTION MANAGEMENT (SLIDE-OVER) ════════ */}
       {selectedUserForDetails && (
         <div
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(15, 23, 42, 0.6)",
+            background: "rgba(15, 23, 42, 0.45)",
             backdropFilter: "blur(4px)",
             zIndex: 100,
             display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 20,
+            justifyContent: "flex-end",
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelectedUserForDetails(null);
           }}
         >
           <div
             style={{
               background: "#ffffff",
-              borderRadius: "20px",
-              maxWidth: 580,
+              maxWidth: 450,
               width: "100%",
-              maxHeight: "90vh",
+              height: "100%",
+              boxShadow: "-12px 0 40px rgba(0, 0, 0, 0.15)",
+              display: "flex",
+              flexDirection: "column",
               overflowY: "auto",
-              boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.25)",
-              border: "1px solid #cbd5e1",
+              position: "relative",
+            }}
+          >
+            {/* Header: User Name + Close button */}
+            <div
+              style={{
+                padding: "24px 28px 16px 28px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                position: "sticky",
+                top: 0,
+                background: "#ffffff",
+                zIndex: 10,
+              }}
+            >
+              <h2
+                style={{
+                  fontSize: 22,
+                  fontWeight: 900,
+                  color: "#0f172a",
+                  margin: 0,
+                  letterSpacing: "-0.02em",
+                }}
+              >
+                {selectedUserForDetails.fullName}
+              </h2>
+              <button
+                onClick={() => setSelectedUserForDetails(null)}
+                style={{
+                  background: "#f1f5f9",
+                  border: "none",
+                  borderRadius: "50%",
+                  width: 34,
+                  height: 34,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  color: "#64748b",
+                  transition: "background 0.15s ease",
+                }}
+                title="Close"
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div style={{ padding: "0 28px 32px 28px", display: "flex", flexDirection: "column", gap: 24 }}>
+              {/* SECTION 1: CONTACT INFORMATION */}
+              <div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 11,
+                    fontWeight: 800,
+                    color: "#94a3b8",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                    marginBottom: 10,
+                  }}
+                >
+                  <Mail size={13} />
+                  <span>Contact Information</span>
+                </div>
+
+                <div
+                  style={{
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 16,
+                    padding: "14px 18px",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 14,
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: 10,
+                      background: "#ffffff",
+                      border: "1px solid #e2e8f0",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      color: "#64748b",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Mail size={16} />
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        fontSize: 14,
+                        fontWeight: 800,
+                        color: "#0f172a",
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {selectedUserForDetails.email}
+                    </div>
+                    {selectedUserForDetails.phone && (
+                      <div style={{ fontSize: 12, color: "#64748b", marginTop: 2, display: "flex", alignItems: "center", gap: 4 }}>
+                        <Phone size={11} />
+                        <span>{selectedUserForDetails.phone}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 2: WHATSAPP OUTREACH */}
+              <div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 11,
+                    fontWeight: 800,
+                    color: "#94a3b8",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                    marginBottom: 10,
+                  }}
+                >
+                  <MessageSquare size={13} />
+                  <span>WhatsApp Outreach</span>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                  {/* Card 1: Trial Expiring Reminder */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const phone = selectedUserForDetails.phone ? selectedUserForDetails.phone.replace(/[^0-9]/g, "") : "";
+                      const msg = `Hello ${selectedUserForDetails.fullName}, your PrintFlow trial is expiring soon! Renew today to keep your print shop running smoothly without interruptions: https://printflow.aeonslab.com`;
+                      if (phone) {
+                        const formatted = phone.length === 10 ? `91${phone}` : phone;
+                        window.open(`https://wa.me/${formatted}?text=${encodeURIComponent(msg)}`, "_blank");
+                      } else {
+                        navigator.clipboard?.writeText(msg);
+                        showToast(`Copied "Trial Expiring Reminder" message to clipboard!`);
+                      }
+                    }}
+                    style={{
+                      background: "#f8fafc",
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 14,
+                      padding: "14px 12px",
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 10,
+                      cursor: "pointer",
+                      textAlign: "left",
+                      transition: "all 0.15s ease",
+                    }}
+                  >
+                    <span style={{ fontSize: 20 }}>⏰</span>
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", lineHeight: 1.25 }}>
+                        Trial Expiring
+                      </div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", lineHeight: 1.25 }}>
+                        Reminder
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Card 2: Payment Approved Welcome */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const phone = selectedUserForDetails.phone ? selectedUserForDetails.phone.replace(/[^0-9]/g, "") : "";
+                      const msg = `Hello ${selectedUserForDetails.fullName}, your PrintFlow payment has been approved! You now have full unlimited access to your Xerox shop dashboard. Welcome aboard!`;
+                      if (phone) {
+                        const formatted = phone.length === 10 ? `91${phone}` : phone;
+                        window.open(`https://wa.me/${formatted}?text=${encodeURIComponent(msg)}`, "_blank");
+                      } else {
+                        navigator.clipboard?.writeText(msg);
+                        showToast(`Copied "Payment Approved Welcome" message to clipboard!`);
+                      }
+                    }}
+                    style={{
+                      background: "#f8fafc",
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 14,
+                      padding: "14px 12px",
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 10,
+                      cursor: "pointer",
+                      textAlign: "left",
+                      transition: "all 0.15s ease",
+                    }}
+                  >
+                    <span style={{ fontSize: 20 }}>🎉</span>
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", lineHeight: 1.25 }}>
+                        Payment Approved
+                      </div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", lineHeight: 1.25 }}>
+                        Welcome
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Card 3: Feature Release Announcement */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const phone = selectedUserForDetails.phone ? selectedUserForDetails.phone.replace(/[^0-9]/g, "") : "";
+                      const msg = `Hello ${selectedUserForDetails.fullName}, exciting updates on PrintFlow! We just launched new instant QR counter printing and express queue tools. Check your dashboard today: https://printflow.aeonslab.com`;
+                      if (phone) {
+                        const formatted = phone.length === 10 ? `91${phone}` : phone;
+                        window.open(`https://wa.me/${formatted}?text=${encodeURIComponent(msg)}`, "_blank");
+                      } else {
+                        navigator.clipboard?.writeText(msg);
+                        showToast(`Copied "Feature Release Announcement" message to clipboard!`);
+                      }
+                    }}
+                    style={{
+                      background: "#f8fafc",
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 14,
+                      padding: "14px 12px",
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 10,
+                      cursor: "pointer",
+                      textAlign: "left",
+                      transition: "all 0.15s ease",
+                    }}
+                  >
+                    <span style={{ fontSize: 20 }}>✨</span>
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", lineHeight: 1.25 }}>
+                        Feature Release
+                      </div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", lineHeight: 1.25 }}>
+                        Announcement
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Card 4: Inactivity Check-in */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const phone = selectedUserForDetails.phone ? selectedUserForDetails.phone.replace(/[^0-9]/g, "") : "";
+                      const msg = `Hello ${selectedUserForDetails.fullName}, we noticed your Xerox shop hasn't received prints recently. Do you need any help setting up your printer or customer QR counter posters? We're here to help!`;
+                      if (phone) {
+                        const formatted = phone.length === 10 ? `91${phone}` : phone;
+                        window.open(`https://wa.me/${formatted}?text=${encodeURIComponent(msg)}`, "_blank");
+                      } else {
+                        navigator.clipboard?.writeText(msg);
+                        showToast(`Copied "Inactivity Check-in" message to clipboard!`);
+                      }
+                    }}
+                    style={{
+                      background: "#f8fafc",
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 14,
+                      padding: "14px 12px",
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 10,
+                      cursor: "pointer",
+                      textAlign: "left",
+                      transition: "all 0.15s ease",
+                    }}
+                  >
+                    <span style={{ fontSize: 20 }}>👋</span>
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "#0f172a", lineHeight: 1.25 }}>
+                        Inactivity Check-in
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* SECTION 3: WORKSPACE (CLINIC/PRINT SHOP) */}
+              <div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 11,
+                    fontWeight: 800,
+                    color: "#94a3b8",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                    marginBottom: 10,
+                  }}
+                >
+                  <Store size={13} />
+                  <span>Clinic / Print Shop Workspace</span>
+                </div>
+
+                {(() => {
+                  const shop = getUserShop(selectedUserForDetails);
+                  const m = getUserMetrics(selectedUserForDetails);
+                  return (
+                    <div
+                      style={{
+                        background: "#ffffff",
+                        border: "1.5px solid #f1f5f9",
+                        borderRadius: 20,
+                        padding: "18px 20px",
+                        boxShadow: "0 4px 16px -2px rgba(0, 0, 0, 0.04)",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
+                        <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#0284c7" }} />
+                        <span style={{ fontSize: 15, fontWeight: 900, color: "#0f172a" }}>
+                          {shop?.name || `${selectedUserForDetails.fullName} Clinic`}
+                        </span>
+                      </div>
+
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
+                        <div style={{ background: "#f8fafc", borderRadius: 14, padding: "12px 6px", textAlign: "center" }}>
+                          <div style={{ fontSize: 22, fontWeight: 900, color: "#0284c7" }}>
+                            {m.orderCount}
+                          </div>
+                          <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", marginTop: 2 }}>
+                            Patients / Orders
+                          </div>
+                        </div>
+
+                        <div style={{ background: "#f8fafc", borderRadius: 14, padding: "12px 6px", textAlign: "center" }}>
+                          <div style={{ fontSize: 22, fontWeight: 900, color: "#0284c7" }}>
+                            {m.pagesCount}
+                          </div>
+                          <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", marginTop: 2 }}>
+                            Appts / Prints
+                          </div>
+                        </div>
+
+                        <div style={{ background: "#f8fafc", borderRadius: 14, padding: "12px 6px", textAlign: "center" }}>
+                          <div style={{ fontSize: 22, fontWeight: 900, color: "#0284c7" }}>
+                            {m.orderCount}
+                          </div>
+                          <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", marginTop: 2 }}>
+                            Invoices / Rev ₹
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* SECTION 4: SUBSCRIPTION DETAILS (NAVY DARK CARD) */}
+              <div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 11,
+                    fontWeight: 800,
+                    color: "#94a3b8",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                    marginBottom: 10,
+                  }}
+                >
+                  <Shield size={13} />
+                  <span>Subscription Details</span>
+                </div>
+
+                {(() => {
+                  const plan = plansList.find((p) => p.id === selectedUserForDetails.subscriptionPlanId);
+                  const effStatus = evaluateSubscriptionStatus({
+                    subscriptionStatus: selectedUserForDetails.subscriptionStatus,
+                    trialEndsAt: selectedUserForDetails.trialEndsAt,
+                    subscriptionEndsAt: selectedUserForDetails.subscriptionEndsAt,
+                  });
+
+                  let planTitle = "PRO (Monthly)";
+                  let intervalBadge = "monthly";
+
+                  if (effStatus === "TRIAL") {
+                    planTitle = "Trial (7 Days)";
+                    intervalBadge = "trial";
+                  } else if (plan) {
+                    planTitle = plan.name;
+                    intervalBadge = plan.interval.toLowerCase();
+                  } else if (selectedUserForDetails.subscriptionPlanName) {
+                    planTitle = selectedUserForDetails.subscriptionPlanName;
+                  }
+
+                  const expiryIso = selectedUserForDetails.subscriptionEndsAt || selectedUserForDetails.trialEndsAt;
+                  let formattedDate = "15 Oct 2026";
+                  if (expiryIso) {
+                    try {
+                      const d = new Date(expiryIso);
+                      if (!isNaN(d.getTime())) {
+                        formattedDate = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+                      }
+                    } catch {}
+                  }
+
+                  return (
+                    <div
+                      style={{
+                        background: "linear-gradient(135deg, #0c1527 0%, #111d38 100%)",
+                        borderRadius: 20,
+                        padding: "22px 24px",
+                        color: "#ffffff",
+                        boxShadow: "0 10px 25px -5px rgba(12, 21, 39, 0.4)",
+                        position: "relative",
+                        overflow: "hidden",
+                      }}
+                    >
+                      {/* Subtle circular ambient backdrop */}
+                      <div
+                        style={{
+                          position: "absolute",
+                          right: -30,
+                          top: -30,
+                          width: 130,
+                          height: 130,
+                          borderRadius: "50%",
+                          background: "rgba(56, 189, 248, 0.08)",
+                          pointerEvents: "none",
+                        }}
+                      />
+
+                      <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.08em" }}>
+                        CURRENT PLAN
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 4 }}>
+                        <div style={{ fontSize: 20, fontWeight: 900, color: "#ffffff", letterSpacing: "-0.01em" }}>
+                          {planTitle}
+                        </div>
+                        <div
+                          style={{
+                            background: "rgba(255, 255, 255, 0.12)",
+                            border: "1px solid rgba(255, 255, 255, 0.12)",
+                            padding: "3px 12px",
+                            borderRadius: 100,
+                            fontSize: 11,
+                            fontWeight: 700,
+                            color: "#cbd5e1",
+                            textTransform: "lowercase",
+                          }}
+                        >
+                          {intervalBadge}
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          borderTop: "1px solid rgba(255, 255, 255, 0.09)",
+                          marginTop: 18,
+                          paddingTop: 14,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                        }}
+                      >
+                        <div style={{ fontSize: 13, color: "#cbd5e1", fontWeight: 600 }}>
+                          Valid Until
+                        </div>
+                        <div style={{ fontSize: 14, fontWeight: 900, color: "#38bdf8" }}>
+                          {formattedDate}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* SECTION 5: QUICK ACTIONS */}
+              <div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 11,
+                    fontWeight: 800,
+                    color: "#94a3b8",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                    marginBottom: 12,
+                  }}
+                >
+                  <Zap size={13} />
+                  <span>Quick Actions</span>
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  {/* Action 1: Assign / Renew Plan Manually */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssignPlanId(selectedUserForDetails.subscriptionPlanId || "plan_pro_monthly");
+                      setAssignPlanDays(30);
+                      const currentExp = selectedUserForDetails.subscriptionEndsAt || selectedUserForDetails.trialEndsAt;
+                      setAssignCustomExpiry(currentExp ? new Date(currentExp).toISOString().split("T")[0] : "");
+                      setShowAssignPlanModal(true);
+                    }}
+                    style={{
+                      width: "100%",
+                      padding: "14px 20px",
+                      borderRadius: 14,
+                      background: "#0284c7",
+                      color: "#ffffff",
+                      fontSize: 14,
+                      fontWeight: 800,
+                      border: "none",
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 8,
+                      boxShadow: "0 6px 20px -3px rgba(2, 132, 199, 0.4)",
+                      transition: "all 0.15s ease",
+                    }}
+                  >
+                    <Zap size={16} fill="white" />
+                    <span>Assign / Renew Plan Manually</span>
+                  </button>
+
+                  {/* Action 2: Deactivate Current Plan */}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!window.confirm(`Deactivate active plan for "${selectedUserForDetails.fullName}"? Their account will be set to EXPIRED immediately.`)) {
+                        return;
+                      }
+                      const nowIso = new Date().toISOString();
+                      await handleUpdateUserSubscription(
+                        selectedUserForDetails,
+                        "EXPIRED",
+                        selectedUserForDetails.subscriptionPlanId || "plan_trial_7d",
+                        nowIso,
+                        "Plan deactivated by Admin"
+                      );
+                      showToast(`Plan deactivated for ${selectedUserForDetails.fullName}`);
+                    }}
+                    style={{
+                      width: "100%",
+                      padding: "13px 20px",
+                      borderRadius: 14,
+                      background: "#f0f9ff",
+                      border: "1.5px solid #bae6fd",
+                      color: "#0369a1",
+                      fontSize: 14,
+                      fontWeight: 800,
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 8,
+                      transition: "all 0.15s ease",
+                    }}
+                  >
+                    <X size={16} strokeWidth={2.5} />
+                    <span>Deactivate Current Plan</span>
+                  </button>
+
+                  {/* Action 3: Lock / Unlock Account Access */}
+                  {selectedUserForDetails.subscriptionStatus === "LOCKED" ? (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!window.confirm(`Unlock account access for "${selectedUserForDetails.fullName}"?`)) return;
+                        const expiry = selectedUserForDetails.subscriptionEndsAt || new Date(Date.now() + 30 * 86400000).toISOString();
+                        await handleUpdateUserSubscription(
+                          selectedUserForDetails,
+                          "ACTIVE",
+                          selectedUserForDetails.subscriptionPlanId || "plan_pro_monthly",
+                          expiry,
+                          "Account unlocked by Admin"
+                        );
+                        showToast(`Unlocked access for ${selectedUserForDetails.fullName}`);
+                      }}
+                      style={{
+                        width: "100%",
+                        padding: "13px 20px",
+                        borderRadius: 14,
+                        background: "#ecfdf5",
+                        border: "1.5px solid #a7f3d0",
+                        color: "#047857",
+                        fontSize: 14,
+                        fontWeight: 800,
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 8,
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      <Unlock size={16} />
+                      <span>Unlock Account Access</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!window.confirm(`Lock account access for "${selectedUserForDetails.fullName}"? They will be unable to access their print shop.`)) return;
+                        const expiry = selectedUserForDetails.subscriptionEndsAt || new Date().toISOString();
+                        await handleUpdateUserSubscription(
+                          selectedUserForDetails,
+                          "LOCKED",
+                          selectedUserForDetails.subscriptionPlanId || "plan_trial_7d",
+                          expiry,
+                          "Account locked by Admin"
+                        );
+                        showToast(`Locked account for ${selectedUserForDetails.fullName}`);
+                      }}
+                      style={{
+                        width: "100%",
+                        padding: "13px 20px",
+                        borderRadius: 14,
+                        background: "#fff1f2",
+                        border: "1px solid #ffe4e6",
+                        color: "#be123c",
+                        fontSize: 14,
+                        fontWeight: 800,
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 8,
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      <Lock size={16} />
+                      <span>Lock Account Access</span>
+                    </button>
+                  )}
+
+                  {/* Action 4: Delete User & Shop Data */}
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteUser(selectedUserForDetails.id, selectedUserForDetails.fullName)}
+                    style={{
+                      width: "100%",
+                      padding: "13px 20px",
+                      borderRadius: 14,
+                      background: "#ffffff",
+                      border: "1.5px solid #fecaca",
+                      color: "#dc2626",
+                      fontSize: 14,
+                      fontWeight: 800,
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 8,
+                      transition: "all 0.15s ease",
+                    }}
+                  >
+                    <Trash2 size={16} />
+                    <span>Delete User & Shop Data</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ════════ MODAL: ASSIGN / RENEW PLAN MANUALLY ════════ */}
+      {showAssignPlanModal && selectedUserForDetails && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.7)",
+            backdropFilter: "blur(6px)",
+            zIndex: 110,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAssignPlanModal(false);
+          }}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 20,
+              maxWidth: 520,
+              width: "100%",
+              boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.3)",
+              overflow: "hidden",
             }}
           >
             {/* Modal Header */}
-            <div style={{ padding: "24px 28px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <div style={{ width: 40, height: 40, borderRadius: 10, background: "#e0f2fe", color: "#0284c7", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800 }}>
-                  {selectedUserForDetails.fullName?.charAt(0) || "U"}
+            <div style={{ padding: "20px 24px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ width: 36, height: 36, borderRadius: 10, background: "#e0f2fe", color: "#0284c7", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <Zap size={18} />
                 </div>
                 <div>
-                  <h3 style={{ fontSize: 18, fontWeight: 900, margin: 0, color: "#0f172a" }}>
-                    {selectedUserForDetails.fullName}
+                  <h3 style={{ fontSize: 16, fontWeight: 900, margin: 0, color: "#0f172a" }}>
+                    Assign / Renew Plan
                   </h3>
-                  <div style={{ fontSize: 12, color: "#64748b" }}>{selectedUserForDetails.email}</div>
+                  <div style={{ fontSize: 12, color: "#64748b" }}>For {selectedUserForDetails.fullName}</div>
                 </div>
               </div>
               <button
-                onClick={() => setSelectedUserForDetails(null)}
+                onClick={() => setShowAssignPlanModal(false)}
                 style={{ background: "#f1f5f9", border: "none", borderRadius: "50%", width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
               >
                 <X size={16} />
               </button>
             </div>
 
-            {/* Modal Body */}
-            <div style={{ padding: "24px 28px" }}>
-              {/* Subscription Status Changer */}
-              <div style={{ marginBottom: 20 }}>
-                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
-                  Subscription Status
+            {/* Modal Form */}
+            <div style={{ padding: "22px 24px" }}>
+              {/* Plan Choice */}
+              <div style={{ marginBottom: 18 }}>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 800, color: "#1e293b", textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 6 }}>
+                  Select Subscription Plan
                 </label>
-                <select
-                  defaultValue={selectedUserForDetails.subscriptionStatus || "TRIAL"}
-                  id="detail-status-select"
-                  style={{
-                    width: "100%",
-                    padding: "10px 14px",
-                    borderRadius: "10px",
-                    border: "1.5px solid #cbd5e1",
-                    fontSize: 14,
-                    fontWeight: 600,
-                  }}
-                >
-                  <option value="ACTIVE">ACTIVE (Full Paid Access)</option>
-                  <option value="TRIAL">TRIAL (7-Day Free Trial)</option>
-                  <option value="MANUAL">MANUAL (Admin Granted)</option>
-                  <option value="PENDING">PENDING (Awaiting Verification)</option>
-                  <option value="EXPIRED">EXPIRED (Access Suspended)</option>
-                  <option value="LOCKED">LOCKED (Account Disabled)</option>
-                </select>
-              </div>
-
-              {/* Subscription Plan Changer */}
-              <div style={{ marginBottom: 20 }}>
-                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
-                  Assigned Subscription Plan
-                </label>
-                <select
-                  defaultValue={selectedUserForDetails.subscriptionPlanId || "plan_trial_7d"}
-                  id="detail-plan-select"
-                  style={{
-                    width: "100%",
-                    padding: "10px 14px",
-                    borderRadius: "10px",
-                    border: "1.5px solid #cbd5e1",
-                    fontSize: 14,
-                  }}
-                >
-                  {plansList.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} (₹{p.price}/{p.interval})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Quick Extend Buttons */}
-              <div style={{ marginBottom: 20 }}>
-                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 8 }}>
-                  Quick Extend Expiration / Trial
-                </label>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickExtend(selectedUserForDetails, 7)}
-                    style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#f8fafc", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
-                  >
-                    + 7 Days Trial
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickExtend(selectedUserForDetails, 30)}
-                    style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#f8fafc", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
-                  >
-                    + 30 Days (1 Mo)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickExtend(selectedUserForDetails, 365)}
-                    style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#f8fafc", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
-                  >
-                    + 1 Year
-                  </button>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {plansList.map((p) => {
+                    const isSelected = assignPlanId === p.id;
+                    return (
+                      <div
+                        key={p.id}
+                        onClick={() => setAssignPlanId(p.id)}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          padding: "12px 16px",
+                          borderRadius: 12,
+                          border: isSelected ? "2px solid #0284c7" : "1px solid #e2e8f0",
+                          background: isSelected ? "#f0f9ff" : "#ffffff",
+                          cursor: "pointer",
+                          transition: "all 0.15s ease",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          <div
+                            style={{
+                              width: 18,
+                              height: 18,
+                              borderRadius: "50%",
+                              border: isSelected ? "5px solid #0284c7" : "2px solid #cbd5e1",
+                              background: "#ffffff",
+                            }}
+                          />
+                          <div>
+                            <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>{p.name}</div>
+                            <div style={{ fontSize: 12, color: "#64748b" }}>{p.interval} renewal</div>
+                          </div>
+                        </div>
+                        <div style={{ fontSize: 14, fontWeight: 900, color: "#0284c7" }}>
+                          ₹{p.price}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Expiry Date Custom Input */}
-              <div style={{ marginBottom: 24 }}>
-                <label style={{ display: "block", fontSize: 13, fontWeight: 700, color: "#1e293b", marginBottom: 6 }}>
-                  Custom Expiration Date
+              {/* Quick Validity Extension */}
+              <div style={{ marginBottom: 18 }}>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 800, color: "#1e293b", textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 6 }}>
+                  Duration / Validity
+                </label>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8 }}>
+                  {[
+                    { label: "7 Days", days: 7 },
+                    { label: "30 Days", days: 30 },
+                    { label: "90 Days", days: 90 },
+                    { label: "1 Year", days: 365 },
+                  ].map((btn) => {
+                    const isPicked = assignPlanDays === btn.days && !assignCustomExpiry;
+                    return (
+                      <button
+                        key={btn.days}
+                        type="button"
+                        onClick={() => {
+                          setAssignPlanDays(btn.days);
+                          setAssignCustomExpiry("");
+                        }}
+                        style={{
+                          padding: "8px 6px",
+                          borderRadius: 10,
+                          border: isPicked ? "1.5px solid #0284c7" : "1px solid #e2e8f0",
+                          background: isPicked ? "#0284c7" : "#f8fafc",
+                          color: isPicked ? "#ffffff" : "#334155",
+                          fontSize: 12,
+                          fontWeight: 800,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {btn.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Custom Date Input */}
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#64748b", marginBottom: 4 }}>
+                  Or Custom Expiration Date
                 </label>
                 <input
                   type="date"
-                  id="detail-expiry-date"
-                  defaultValue={
-                    selectedUserForDetails.subscriptionEndsAt
-                      ? new Date(selectedUserForDetails.subscriptionEndsAt).toISOString().split("T")[0]
-                      : ""
-                  }
+                  value={assignCustomExpiry}
+                  onChange={(e) => setAssignCustomExpiry(e.target.value)}
                   style={{
                     width: "100%",
-                    padding: "10px 14px",
-                    borderRadius: "10px",
-                    border: "1.5px solid #cbd5e1",
-                    fontSize: 14,
+                    padding: "9px 12px",
+                    borderRadius: 10,
+                    border: "1px solid #cbd5e1",
+                    fontSize: 13,
                   }}
                 />
               </div>
 
               {/* Action Buttons */}
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10 }}>
                 <button
                   type="button"
-                  onClick={() => handleDeleteUser(selectedUserForDetails.id, selectedUserForDetails.fullName)}
+                  onClick={() => setShowAssignPlanModal(false)}
                   style={{
-                    padding: "10px 16px",
-                    borderRadius: "10px",
-                    background: "#fee2e2",
-                    color: "#dc2626",
+                    padding: "10px 18px",
+                    borderRadius: 10,
+                    background: "#f1f5f9",
+                    color: "#475569",
                     fontSize: 13,
                     fontWeight: 700,
                     border: "none",
                     cursor: "pointer",
                   }}
                 >
-                  Delete Account
+                  Cancel
                 </button>
-
                 <button
                   type="button"
-                  onClick={() => {
-                    const statusSelect = document.getElementById("detail-status-select") as HTMLSelectElement;
-                    const planSelect = document.getElementById("detail-plan-select") as HTMLSelectElement;
-                    const dateInput = document.getElementById("detail-expiry-date") as HTMLInputElement;
+                  onClick={async () => {
+                    let targetIso = "";
+                    if (assignCustomExpiry) {
+                      targetIso = new Date(assignCustomExpiry).toISOString();
+                    } else {
+                      const d = new Date();
+                      d.setDate(d.getDate() + assignPlanDays);
+                      targetIso = d.toISOString();
+                    }
 
-                    const newStatus = (statusSelect?.value || "TRIAL") as SubscriptionStatus;
-                    const newPlanId = planSelect?.value || "plan_trial_7d";
-                    const newExpiry = dateInput?.value
-                      ? new Date(dateInput.value).toISOString()
-                      : calculateTrialExpiry(7);
+                    const selectedPlan = plansList.find((p) => p.id === assignPlanId);
+                    const newStatus: SubscriptionStatus = selectedPlan?.interval === "LIFETIME" || assignPlanDays >= 30 ? "ACTIVE" : "TRIAL";
 
-                    handleUpdateUserSubscription(selectedUserForDetails, newStatus, newPlanId, newExpiry);
+                    await handleUpdateUserSubscription(
+                      selectedUserForDetails,
+                      newStatus,
+                      assignPlanId,
+                      targetIso,
+                      `Plan manually assigned by Admin (+${assignPlanDays}d)`
+                    );
+                    setShowAssignPlanModal(false);
+                    showToast(`Successfully assigned ${selectedPlan?.name || "plan"}!`);
                   }}
                   style={{
-                    padding: "11px 24px",
-                    borderRadius: "10px",
+                    padding: "10px 22px",
+                    borderRadius: 10,
                     background: "#0284c7",
-                    color: "white",
-                    fontSize: 14,
+                    color: "#ffffff",
+                    fontSize: 13,
                     fontWeight: 800,
                     border: "none",
                     cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    boxShadow: "0 4px 12px rgba(2, 132, 199, 0.3)",
                   }}
                 >
-                  Save Subscription Changes
+                  <Zap size={14} fill="white" />
+                  <span>Confirm & Activate Plan</span>
                 </button>
               </div>
             </div>

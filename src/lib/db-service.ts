@@ -18,7 +18,8 @@ import {
   orderBy,
 } from "firebase/firestore";
 import { db } from "./firebase";
-import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus, SubscriptionPlan, SubscriptionStatus } from "./types";
+import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus, SubscriptionPlan, SubscriptionStatus, PlatformConfig } from "./types";
+import { DEFAULT_PLATFORM_CONFIG } from "./types";
 import { slugify, SOLE_ADMIN_EMAIL } from "./multi-shop";
 import { calculateTrialExpiry, DEFAULT_SUBSCRIPTION_PLANS } from "./subscription";
 
@@ -27,6 +28,23 @@ const SHOPS_COL = "shops";
 const ORDERS_COL = "orders";
 const ORDER_ITEMS_COL = "order_items";
 const PLANS_COL = "subscription_plans";
+const CONFIG_COL = "platform_config";
+const CONFIG_DOC_ID = "global_settings";
+const LOCAL_CONFIG_KEY = "printflow_platform_config";
+
+/**
+ * Strips undefined properties so Firestore updateDoc does not throw
+ * "Unsupported field value: undefined" error.
+ */
+function removeUndefined<T extends Record<string, any>>(obj: T): Record<string, any> {
+  const clean: Record<string, any> = {};
+  for (const key of Object.keys(obj)) {
+    if (obj[key] !== undefined) {
+      clean[key] = obj[key];
+    }
+  }
+  return clean;
+}
 
 // ── USER OPERATIONS ──
 
@@ -41,17 +59,28 @@ export async function saveUserToDB(user: User): Promise<User> {
       ? "PRINT_CENTER_OWNER"
       : user.role;
 
-    // Automatic 7-Day Free Trial Assignment on Sign-In
+    // Automatic Free Trial Assignment on Sign-In based on platform config (7 or 30 days)
+    const config = getCachedPlatformConfig();
+    const trialDays = config.growthEngineActive ? (config.trialDurationDays || 7) : 0;
+    const planName = trialDays === 30 ? "1-Month (30 Days) Free Starter Trial" : `${trialDays}-Day Free Starter Trial`;
+    const planId = trialDays === 30 ? "plan_trial_30d" : "plan_trial_7d";
+
     const subscriptionStatus: SubscriptionStatus =
-      user.subscriptionStatus || (isAdminUser ? "ACTIVE" : "TRIAL");
+      user.subscriptionStatus || (isAdminUser ? "ACTIVE" : trialDays > 0 ? "TRIAL" : "EXPIRED");
     const trialEndsAt =
-      user.trialEndsAt || (isAdminUser ? undefined : calculateTrialExpiry(7));
+      user.trialEndsAt || (isAdminUser ? undefined : trialDays > 0 ? calculateTrialExpiry(trialDays) : new Date().toISOString());
     const subscriptionEndsAt =
       user.subscriptionEndsAt || (isAdminUser ? new Date(Date.now() + 3650 * 86400000).toISOString() : trialEndsAt);
-    const subscriptionPlanId =
-      user.subscriptionPlanId || (isAdminUser ? "admin_unlimited" : "plan_trial_7d");
-    const subscriptionPlanName =
-      user.subscriptionPlanName || (isAdminUser ? "Platform SuperAdmin" : "7-Day Free Starter Trial");
+    const subscriptionPlanId = isAdminUser
+      ? "admin_unlimited"
+      : user.subscriptionPlanId === "admin_unlimited"
+      ? planId
+      : user.subscriptionPlanId || planId;
+    const subscriptionPlanName = isAdminUser
+      ? "Platform SuperAdmin"
+      : user.subscriptionPlanName === "Platform SuperAdmin"
+      ? planName
+      : user.subscriptionPlanName || planName;
 
     const data: User = {
       ...user,
@@ -135,14 +164,19 @@ export async function saveShopToDB(shop: PrintCenter): Promise<PrintCenter> {
     const now = new Date().toISOString();
     const cleanSlug = slugify(shop.slug || shop.name);
 
+    const config = getCachedPlatformConfig();
+    const trialDays = config.growthEngineActive ? (config.trialDurationDays || 7) : 0;
+    const planName = trialDays === 30 ? "1-Month (30 Days) Free Starter Trial" : `${trialDays}-Day Free Starter Trial`;
+    const planId = trialDays === 30 ? "plan_trial_30d" : "plan_trial_7d";
+
     const data: PrintCenter = {
       ...shop,
       slug: cleanSlug,
-      subscriptionStatus: shop.subscriptionStatus || "TRIAL",
-      subscriptionPlanId: shop.subscriptionPlanId || "plan_trial_7d",
-      subscriptionPlanName: shop.subscriptionPlanName || "7-Day Free Starter Trial",
-      trialEndsAt: shop.trialEndsAt || calculateTrialExpiry(7),
-      subscriptionEndsAt: shop.subscriptionEndsAt || calculateTrialExpiry(7),
+      subscriptionStatus: shop.subscriptionStatus || (trialDays > 0 ? "TRIAL" : "EXPIRED"),
+      subscriptionPlanId: shop.subscriptionPlanId || planId,
+      subscriptionPlanName: shop.subscriptionPlanName || planName,
+      trialEndsAt: shop.trialEndsAt || (trialDays > 0 ? calculateTrialExpiry(trialDays) : new Date().toISOString()),
+      subscriptionEndsAt: shop.subscriptionEndsAt || (trialDays > 0 ? calculateTrialExpiry(trialDays) : new Date().toISOString()),
       updatedAt: now,
       createdAt: shop.createdAt || now,
     };
@@ -476,10 +510,13 @@ export async function updateUserSubscriptionInDB(
 ): Promise<boolean> {
   try {
     const userRef = doc(db, USERS_COL, userId);
-    await updateDoc(userRef, {
-      ...data,
-      updatedAt: new Date().toISOString(),
-    });
+    await updateDoc(
+      userRef,
+      removeUndefined({
+        ...data,
+        updatedAt: new Date().toISOString(),
+      })
+    );
     return true;
   } catch (error) {
     console.error("Error updating user subscription in Firestore:", error);
@@ -493,13 +530,120 @@ export async function updateShopSubscriptionInDB(
 ): Promise<boolean> {
   try {
     const shopRef = doc(db, SHOPS_COL, shopId);
-    await updateDoc(shopRef, {
-      ...data,
-      updatedAt: new Date().toISOString(),
-    });
+    await updateDoc(
+      shopRef,
+      removeUndefined({
+        ...data,
+        updatedAt: new Date().toISOString(),
+      })
+    );
     return true;
   } catch (error) {
     console.error("Error updating shop subscription in Firestore:", error);
     return false;
   }
 }
+
+// ── PLATFORM CONFIGURATION & ADMIN SETTINGS OPERATIONS ──
+
+export function getCachedPlatformConfig(): PlatformConfig {
+  if (typeof window === "undefined") return DEFAULT_PLATFORM_CONFIG;
+  try {
+    const raw = localStorage.getItem(LOCAL_CONFIG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return { ...DEFAULT_PLATFORM_CONFIG, ...parsed };
+    }
+  } catch {}
+  return DEFAULT_PLATFORM_CONFIG;
+}
+
+export async function getPlatformConfigFromDB(): Promise<PlatformConfig> {
+  try {
+    const configRef = doc(db, CONFIG_COL, CONFIG_DOC_ID);
+    const snap = await getDoc(configRef);
+    if (snap.exists()) {
+      const data = snap.data() as PlatformConfig;
+      const merged = { ...DEFAULT_PLATFORM_CONFIG, ...data };
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(merged));
+        } catch {}
+      }
+      return merged;
+    }
+  } catch (error) {
+    console.error("Error fetching platform config from Firestore:", error);
+  }
+  return getCachedPlatformConfig();
+}
+
+export async function savePlatformConfigToDB(config: Partial<PlatformConfig>): Promise<PlatformConfig> {
+  const current = getCachedPlatformConfig();
+  const updated: PlatformConfig = {
+    ...current,
+    ...config,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(updated));
+      window.dispatchEvent(
+        new CustomEvent("printflow:platform-config-updated", { detail: updated })
+      );
+    } catch {}
+  }
+
+  try {
+    const configRef = doc(db, CONFIG_COL, CONFIG_DOC_ID);
+    await setDoc(configRef, updated, { merge: true });
+  } catch (error) {
+    console.error("Error saving platform config to Firestore:", error);
+  }
+
+  return updated;
+}
+
+export function subscribePlatformConfig(callback: (config: PlatformConfig) => void): () => void {
+  // Call immediately with cached config
+  callback(getCachedPlatformConfig());
+
+  try {
+    const configRef = doc(db, CONFIG_COL, CONFIG_DOC_ID);
+    const unsubscribe = onSnapshot(configRef, (snap) => {
+      if (snap.exists()) {
+        const data = snap.data() as PlatformConfig;
+        const merged = { ...DEFAULT_PLATFORM_CONFIG, ...data };
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(merged));
+          } catch {}
+        }
+        callback(merged);
+      }
+    });
+
+    const handleLocalUpdate = (e: Event) => {
+      const customEvent = e as CustomEvent<PlatformConfig>;
+      if (customEvent.detail) {
+        callback(customEvent.detail);
+      }
+    };
+
+    if (typeof window !== "undefined") {
+      window.addEventListener("printflow:platform-config-updated", handleLocalUpdate);
+    }
+
+    return () => {
+      unsubscribe();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("printflow:platform-config-updated", handleLocalUpdate);
+      }
+    };
+  } catch (error) {
+    console.warn("Could not subscribe to Firestore platform config listener:", error);
+    return () => {};
+  }
+}
+

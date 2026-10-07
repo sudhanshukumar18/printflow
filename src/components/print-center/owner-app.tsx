@@ -155,7 +155,7 @@ export function OwnerApp() {
                         letterSpacing: "0.04em",
                       }}
                     >
-                      <span>✨ 7D TRIAL</span>
+                      <span>✨ {daysRemaining > 7 ? "30D" : "7D"} TRIAL</span>
                       <span>({daysRemaining}d left)</span>
                     </span>
                   )}
@@ -350,7 +350,9 @@ export function OwnerApp() {
               <Sparkles size={14} />
             </div>
             <span>
-              <strong style={{ fontWeight: 700, color: "#1e1b4b" }}>7-Day Free Starter Trial</strong>
+              <strong style={{ fontWeight: 700, color: "#1e1b4b" }}>
+                {user?.subscriptionPlanName || (daysRemaining > 7 ? "1-Month (30 Days) Free Starter Trial" : "7-Day Free Starter Trial")}
+              </strong>
               {" — "}
               Your trial is active ({daysRemaining} day{daysRemaining !== 1 ? "s" : ""} left). Full Xerox queue & POS access enabled.
             </span>
@@ -408,18 +410,23 @@ export function OwnerApp() {
             </span>
           </div>
 
-          <Link
-            href="/admin"
+          <button
+            type="button"
+            onClick={() => setActiveTab("settings")}
             style={{
               fontSize: 11.5,
               fontWeight: 800,
               color: "#991b1b",
+              background: "transparent",
+              border: "none",
+              cursor: "pointer",
               textDecoration: "underline",
               flexShrink: 0,
+              padding: 0,
             }}
           >
-            Activate Plan →
-          </Link>
+            Upgrade Plan in Settings →
+          </button>
         </div>
       ) : null}
 

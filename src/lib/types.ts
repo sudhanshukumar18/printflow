@@ -429,3 +429,31 @@ export const SUPPORTED_EXTENSIONS = [
 ];
 
 export const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
+
+// ── Platform Configuration & Admin Settings ──
+export type TrialDurationOption = "7d" | "30d";
+
+export interface PlatformConfig {
+  id?: string;
+  growthEngineActive: boolean;
+  trialDuration: TrialDurationOption;
+  trialDurationDays: number;
+  trialDurationLabel: string;
+  adminWhatsApp: string;
+  maintenanceModeActive: boolean;
+  maintenanceMessage: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
+  id: "global_settings",
+  growthEngineActive: true,
+  trialDuration: "7d",
+  trialDurationDays: 7,
+  trialDurationLabel: "7 Days Trial",
+  adminWhatsApp: "9699921161",
+  maintenanceModeActive: false,
+  maintenanceMessage: "We are currently upgrading the system. We'll be back shortly!",
+  updatedAt: "2026-08-01T00:00:00.000Z",
+};

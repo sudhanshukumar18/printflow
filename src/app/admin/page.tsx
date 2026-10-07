@@ -2,14 +2,14 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { ShieldAlert, ArrowLeft, ShieldCheck, KeyRound, Sparkles } from "lucide-react";
+import { ShieldAlert, ArrowLeft, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { AdminPanel } from "@/components/admin/admin-panel";
 
 import { isUserAdmin, SOLE_ADMIN_EMAIL } from "@/lib/multi-shop";
 
 export default function AdminPage() {
-  const { user, isAdmin, isLoading, switchRole } = useAuth();
+  const { user, isLoading } = useAuth();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -38,8 +38,8 @@ export default function AdminPage() {
     );
   }
 
-  // If user is Admin (strictly sudhanshu18k@gmail.com), render the SuperAdmin Panel
-  if (isAdmin || isUserAdmin(user)) {
+  // If user is Admin (strictly aeonslab@gmail.com), render the SuperAdmin Panel
+  if (isUserAdmin(user)) {
     return <AdminPanel />;
   }
 
@@ -87,7 +87,7 @@ export default function AdminPage() {
           Administrator Access Required
         </h2>
 
-        <p style={{ fontSize: 14, color: "#64748b", lineHeight: 1.5, marginBottom: 24 }}>
+        <p style={{ fontSize: 14, color: "#64748b", lineHeight: 1.5, marginBottom: 28 }}>
           The <code>/admin</code> control center is restricted strictly to the platform administrator (<strong>{SOLE_ADMIN_EMAIL}</strong>).
           {user ? (
             <>
@@ -99,30 +99,6 @@ export default function AdminPage() {
         </p>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {/* Action to switch/grant admin in dev mode */}
-          <button
-            type="button"
-            onClick={() => switchRole("ADMIN")}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 8,
-              padding: "13px 20px",
-              borderRadius: "12px",
-              background: "linear-gradient(135deg, #6366f1, #8b5cf6)",
-              color: "white",
-              fontWeight: 800,
-              fontSize: 14,
-              border: "none",
-              cursor: "pointer",
-              boxShadow: "0 6px 18px rgba(99, 102, 241, 0.35)",
-            }}
-          >
-            <Sparkles size={16} />
-            <span>Switch to Admin Account (Test Access)</span>
-          </button>
-
           <Link
             href="/"
             style={{
@@ -130,13 +106,14 @@ export default function AdminPage() {
               alignItems: "center",
               justifyContent: "center",
               gap: 8,
-              padding: "12px 20px",
+              padding: "13px 20px",
               borderRadius: "12px",
-              background: "#f1f5f9",
-              color: "#475569",
+              background: "#0f172a",
+              color: "white",
               fontWeight: 700,
               fontSize: 14,
               textDecoration: "none",
+              boxShadow: "0 4px 14px rgba(15, 23, 42, 0.2)",
             }}
           >
             <ArrowLeft size={16} />

@@ -45,17 +45,13 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
 
   const userEmail = clerkUser?.primaryEmailAddress?.emailAddress || authUser?.email || "";
   const isPlatformAdmin = Boolean(
-    isAdmin ||
-    isUserAdmin(authUser) ||
     userEmail.toLowerCase().trim() === SOLE_ADMIN_EMAIL.toLowerCase() ||
-    authUser?.role === "ADMIN"
+    (authUser && isUserAdmin(authUser))
   );
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
     if (initialTab === "data") {
-      const email = clerkUser?.primaryEmailAddress?.emailAddress || authUser?.email || "";
-      const isAdm = Boolean(isAdmin || isUserAdmin(authUser) || email.toLowerCase().trim() === SOLE_ADMIN_EMAIL.toLowerCase() || authUser?.role === "ADMIN");
-      return isAdm ? "data" : "profile";
+      return isPlatformAdmin ? "data" : "profile";
     }
     return initialTab;
   });

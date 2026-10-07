@@ -4,13 +4,16 @@ import React, { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/auth-context";
 import { CustomerApp } from "@/components/customer/customer-app";
 import { OwnerApp } from "@/components/print-center/owner-app";
-
 import { AuthScreen } from "@/components/auth/auth-screen";
+import { MaintenanceScreen } from "@/components/maintenance/maintenance-screen";
+import { getCachedPlatformConfig, subscribePlatformConfig } from "@/lib/db-service";
+import { SOLE_ADMIN_EMAIL } from "@/lib/multi-shop";
 
 export default function Home() {
   const { user, isLoading } = useAuth();
   const [isCustomerMode, setIsCustomerMode] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [platformConfig, setPlatformConfig] = useState(getCachedPlatformConfig());
 
   useEffect(() => {
     setMounted(true);
@@ -22,6 +25,11 @@ export default function Home() {
         params.get("mode") === "customer";
       setIsCustomerMode(isCustomer);
     }
+
+    const unsub = subscribePlatformConfig((cfg) => {
+      setPlatformConfig(cfg);
+    });
+    return () => unsub();
   }, []);
 
   if (isLoading || !mounted) {
@@ -45,6 +53,15 @@ export default function Home() {
         </div>
       </div>
     );
+  }
+
+  // Check Maintenance Mode (SuperAdmin strictly aeonslab@gmail.com bypasses maintenance)
+  const isSuperAdmin = Boolean(
+    user?.email && user.email.toLowerCase().trim() === SOLE_ADMIN_EMAIL.toLowerCase()
+  );
+
+  if (platformConfig.maintenanceModeActive && !isSuperAdmin) {
+    return <MaintenanceScreen />;
   }
 
   // When customer opens the link provided by the shop owner (?store=quickprint)

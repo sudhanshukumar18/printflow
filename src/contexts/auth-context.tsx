@@ -10,6 +10,7 @@ import type { User, UserRole, PrintCenter } from "@/lib/types";
 import { DEMO_USERS } from "@/lib/mock-data";
 import { isUserAdmin, DEFAULT_ALL_USERS, saveUser, saveShop, slugify } from "@/lib/multi-shop";
 import { calculateTrialExpiry } from "@/lib/subscription";
+import { getCachedPlatformConfig } from "@/lib/db-service";
 
 interface AuthContextType {
   user: User | null;
@@ -75,6 +76,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               if (parsed && parsed.id && parsed.id !== "owner_admin") {
                 if (isUserAdmin(parsed)) {
                   parsed.role = "ADMIN";
+                } else if (parsed.role === "ADMIN") {
+                  parsed.role = "PRINT_CENTER_OWNER";
+                  try {
+                    localStorage.setItem("printflow_user", JSON.stringify(parsed));
+                    localStorage.setItem("printflow_user_role", "PRINT_CENTER_OWNER");
+                  } catch {}
                 }
                 setUser(parsed);
               } else {
@@ -88,13 +95,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         } else {
           // Fallback demo owner only if Clerk keys are not configured
-          const explicitRole = localStorage.getItem("printflow_user_role");
           let initialUser: User = DEMO_USERS[1];
-          if (explicitRole === "ADMIN") {
+          const explicitRole = localStorage.getItem("printflow_user_role");
+          if (explicitRole === "ADMIN" && isUserAdmin(DEFAULT_ALL_USERS[0])) {
             initialUser = DEFAULT_ALL_USERS[0];
           }
-          if (isUserAdmin(initialUser)) {
-            initialUser.role = "ADMIN";
+          if (!isUserAdmin(initialUser) && initialUser.role === "ADMIN") {
+            initialUser.role = "PRINT_CENTER_OWNER";
           }
           setUser(initialUser);
           localStorage.setItem("printflow_user", JSON.stringify(initialUser));
@@ -134,7 +141,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await new Promise((resolve) => setTimeout(resolve, 800));
 
       const isAdminUser = isUserAdmin({ email, fullName: name, id: "", role, createdAt: "", updatedAt: "" });
-      const trialDays = 7;
+      const config = getCachedPlatformConfig();
+      const trialDays = config.growthEngineActive ? (config.trialDurationDays || 7) : 0;
+      const planName = trialDays === 30 ? "1-Month (30 Days) Free Starter Trial" : `${trialDays}-Day Free Starter Trial`;
+      const planId = trialDays === 30 ? "plan_trial_30d" : "plan_trial_7d";
       const userId = `user_${Date.now()}`;
       const centerId = `center_${Date.now()}`;
 
@@ -148,10 +158,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           phone: "+91 98765 43210",
           upiId: "quickprint@okhdfcbank",
           status: "ACTIVE",
-          subscriptionStatus: "TRIAL",
-          subscriptionPlanName: "7-Day Free Starter Trial",
-          trialEndsAt: calculateTrialExpiry(trialDays),
-          subscriptionEndsAt: calculateTrialExpiry(trialDays),
+          subscriptionStatus: trialDays > 0 ? "TRIAL" : "EXPIRED",
+          subscriptionPlanName: planName,
+          trialEndsAt: trialDays > 0 ? calculateTrialExpiry(trialDays) : new Date().toISOString(),
+          subscriptionEndsAt: trialDays > 0 ? calculateTrialExpiry(trialDays) : new Date().toISOString(),
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         };
@@ -179,13 +189,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         id: userId,
         fullName: name,
         email,
-        role,
+        role: isAdminUser ? "ADMIN" : role === "ADMIN" ? "PRINT_CENTER_OWNER" : role,
         printCenterId: role === "PRINT_CENTER_OWNER" ? centerId : null,
-        subscriptionStatus: isAdminUser ? "ACTIVE" : "TRIAL",
-        subscriptionPlanId: isAdminUser ? "admin_unlimited" : "plan_trial_7d",
-        subscriptionPlanName: isAdminUser ? "Platform SuperAdmin" : "7-Day Free Starter Trial",
-        trialEndsAt: isAdminUser ? undefined : calculateTrialExpiry(trialDays),
-        subscriptionEndsAt: isAdminUser ? new Date(Date.now() + 3650 * 86400000).toISOString() : calculateTrialExpiry(trialDays),
+        subscriptionStatus: isAdminUser ? "ACTIVE" : trialDays > 0 ? "TRIAL" : "EXPIRED",
+        subscriptionPlanId: isAdminUser ? "admin_unlimited" : planId,
+        subscriptionPlanName: isAdminUser ? "Platform SuperAdmin" : planName,
+        trialEndsAt: isAdminUser ? undefined : trialDays > 0 ? calculateTrialExpiry(trialDays) : new Date().toISOString(),
+        subscriptionEndsAt: isAdminUser ? new Date(Date.now() + 3650 * 86400000).toISOString() : trialDays > 0 ? calculateTrialExpiry(trialDays) : new Date().toISOString(),
         lastActiveAt: new Date().toISOString(),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
