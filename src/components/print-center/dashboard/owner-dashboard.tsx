@@ -181,13 +181,13 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
         <div>
           <h1
             style={{
-              fontSize: 26,
+              fontSize: 32,
               fontWeight: 800,
               color: "var(--pf-text-primary, #0f172a)",
               letterSpacing: "-0.025em",
               display: "flex",
               alignItems: "center",
-              gap: 8,
+              gap: 10,
               margin: 0,
             }}
           >
@@ -196,7 +196,7 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
           </h1>
           <p
             style={{
-              fontSize: 14,
+              fontSize: 15,
               color: "var(--pf-text-secondary, #64748b)",
               margin: "6px 0 0 0",
               fontWeight: 500,
@@ -206,36 +206,36 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
           </p>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <button
             onClick={handleCopyLink}
-            className={`pf-btn pf-btn-sm ${linkCopied ? "pf-btn-success" : "pf-btn-secondary"}`}
+            className={`pf-btn ${linkCopied ? "pf-btn-success" : "pf-btn-secondary"}`}
             style={{
               borderRadius: 100,
-              padding: "9px 16px",
+              padding: "10px 20px",
               background: "white",
               border: "1px solid #e2e8f0",
               fontWeight: 600,
-              fontSize: 13,
-              boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
+              fontSize: 13.5,
+              boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
               display: "inline-flex",
               alignItems: "center",
-              gap: 6,
+              gap: 7,
             }}
             title="Copy customer ordering link"
           >
-            {linkCopied ? <CheckCircle2 size={15} /> : <Copy size={15} />}
+            {linkCopied ? <CheckCircle2 size={16} /> : <Copy size={16} />}
             <span>{linkCopied ? "Copied Link!" : "Copy Customer Link"}</span>
           </button>
 
           <button
             onClick={() => setShowStandeeModal(true)}
-            className="pf-btn pf-btn-primary pf-btn-sm"
+            className="pf-btn pf-btn-primary"
             style={{
               borderRadius: 100,
-              padding: "9px 20px",
+              padding: "10px 22px",
               fontWeight: 700,
-              fontSize: 13,
+              fontSize: 13.5,
               background: "var(--pf-accent-gradient, linear-gradient(135deg, #6366f1, #7c3aed))",
               color: "white",
               boxShadow: "0 4px 14px rgba(99, 102, 241, 0.35)",
@@ -243,23 +243,23 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
               cursor: "pointer",
               display: "inline-flex",
               alignItems: "center",
-              gap: 7,
+              gap: 8,
             }}
             title="Display or print shop counter QR code standee"
           >
-            <QrCode size={15} />
+            <QrCode size={16} />
             <span>Counter QR Standee</span>
           </button>
         </div>
       </div>
 
-      {/* KPI Stats Grid (Matching Screenshot 2 styling: rounded pastel icon box + count) */}
+      {/* KPI Stats Grid */}
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-          gap: 16,
-          marginBottom: 24,
+          gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
+          gap: 20,
+          marginBottom: 32,
         }}
       >
         {/* Card 1: Active in Queue */}
@@ -268,21 +268,21 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
           className="pf-card-hover"
           style={{
             background: "white",
-            borderRadius: 16,
-            padding: "18px 20px",
+            borderRadius: 18,
+            padding: "22px 24px",
             border: "1px solid #f1f5f9",
-            boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)",
+            boxShadow: "0 2px 8px -2px rgba(0, 0, 0, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.03)",
             display: "flex",
             alignItems: "center",
-            gap: 16,
+            gap: 18,
             cursor: "pointer",
           }}
         >
           <div
             style={{
-              width: 48,
-              height: 48,
-              borderRadius: 12,
+              width: 56,
+              height: 56,
+              borderRadius: 14,
               background: "#f3e8ff",
               color: "#9333ea",
               display: "flex",
@@ -291,13 +291,13 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
               flexShrink: 0,
             }}
           >
-            <Printer size={22} />
+            <Printer size={26} />
           </div>
           <div>
-            <div style={{ fontSize: 12, fontWeight: 600, color: "#64748b", marginBottom: 3 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, color: "#64748b", marginBottom: 3 }}>
               Active in Queue
             </div>
-            <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a" }}>
+            <div style={{ fontSize: 28, fontWeight: 900, color: "#0f172a", letterSpacing: "-0.02em" }}>
               {activeQueueCount}
             </div>
           </div>
@@ -309,21 +309,21 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
           className="pf-card-hover"
           style={{
             background: "white",
-            borderRadius: 16,
-            padding: "18px 20px",
+            borderRadius: 18,
+            padding: "22px 24px",
             border: "1px solid #f1f5f9",
-            boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)",
+            boxShadow: "0 2px 8px -2px rgba(0, 0, 0, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.03)",
             display: "flex",
             alignItems: "center",
-            gap: 16,
+            gap: 18,
             cursor: "pointer",
           }}
         >
           <div
             style={{
-              width: 48,
-              height: 48,
-              borderRadius: 12,
+              width: 56,
+              height: 56,
+              borderRadius: 14,
               background: "#e0f2fe",
               color: "#0284c7",
               display: "flex",
@@ -332,13 +332,13 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
               flexShrink: 0,
             }}
           >
-            <Clock size={22} />
+            <Clock size={26} />
           </div>
           <div>
-            <div style={{ fontSize: 12, fontWeight: 600, color: "#64748b", marginBottom: 3 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, color: "#64748b", marginBottom: 3 }}>
               Today&apos;s Orders
             </div>
-            <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a" }}>
+            <div style={{ fontSize: 28, fontWeight: 900, color: "#0f172a", letterSpacing: "-0.02em" }}>
               {ordersTodayCount}
             </div>
           </div>
@@ -350,21 +350,21 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
           className="pf-card-hover"
           style={{
             background: "white",
-            borderRadius: 16,
-            padding: "18px 20px",
+            borderRadius: 18,
+            padding: "22px 24px",
             border: "1px solid #f1f5f9",
-            boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)",
+            boxShadow: "0 2px 8px -2px rgba(0, 0, 0, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.03)",
             display: "flex",
             alignItems: "center",
-            gap: 16,
+            gap: 18,
             cursor: "pointer",
           }}
         >
           <div
             style={{
-              width: 48,
-              height: 48,
-              borderRadius: 12,
+              width: 56,
+              height: 56,
+              borderRadius: 14,
               background: "#dcfce7",
               color: "#16a34a",
               display: "flex",
@@ -373,13 +373,13 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
               flexShrink: 0,
             }}
           >
-            <IndianRupee size={22} />
+            <IndianRupee size={26} />
           </div>
           <div>
-            <div style={{ fontSize: 12, fontWeight: 600, color: "#64748b", marginBottom: 3 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, color: "#64748b", marginBottom: 3 }}>
               Today&apos;s Revenue
             </div>
-            <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a" }}>
+            <div style={{ fontSize: 28, fontWeight: 900, color: "#0f172a", letterSpacing: "-0.02em" }}>
               {formatCurrency(revenueToday)}
             </div>
           </div>
@@ -391,21 +391,21 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
           className="pf-card-hover"
           style={{
             background: "white",
-            borderRadius: 16,
-            padding: "18px 20px",
+            borderRadius: 18,
+            padding: "22px 24px",
             border: "1px solid #f1f5f9",
-            boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)",
+            boxShadow: "0 2px 8px -2px rgba(0, 0, 0, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.03)",
             display: "flex",
             alignItems: "center",
-            gap: 16,
+            gap: 18,
             cursor: "pointer",
           }}
         >
           <div
             style={{
-              width: 48,
-              height: 48,
-              borderRadius: 12,
+              width: 56,
+              height: 56,
+              borderRadius: 14,
               background: "#ffedd5",
               color: "#ea580c",
               display: "flex",
@@ -414,13 +414,13 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
               flexShrink: 0,
             }}
           >
-            <CheckCircle2 size={22} />
+            <CheckCircle2 size={26} />
           </div>
           <div>
-            <div style={{ fontSize: 12, fontWeight: 600, color: "#64748b", marginBottom: 3 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, color: "#64748b", marginBottom: 3 }}>
               Ready for Pickup
             </div>
-            <div style={{ fontSize: 22, fontWeight: 800, color: "#0f172a" }}>
+            <div style={{ fontSize: 28, fontWeight: 900, color: "#0f172a", letterSpacing: "-0.02em" }}>
               {readyOrders.length}
             </div>
           </div>
@@ -428,28 +428,28 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
       </div>
 
       {/* Urgent Orders Section */}
-      <div style={{ marginBottom: 24 }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-          <div className="pf-section-title" style={{ margin: 0 }}>
+      <div style={{ marginBottom: 32 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+          <div className="pf-section-title" style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>
             Orders Needing Immediate Action ({urgentOrders.length})
           </div>
           <button
             onClick={() => onNavigate("queue")}
             className="pf-btn pf-btn-ghost pf-btn-sm"
-            style={{ fontSize: 12 }}
+            style={{ fontSize: 13, fontWeight: 600 }}
           >
-            View Full Queue <ChevronRight size={14} />
+            View Full Queue <ChevronRight size={15} />
           </button>
         </div>
 
         {urgentOrders.length === 0 ? (
-          <div className="pf-glass" style={{ padding: 24, textAlign: "center" }}>
-            <div style={{ color: "var(--pf-success)", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, fontWeight: 600 }}>
-              <CheckCircle2 size={18} /> Queue is clear! All orders are up to date.
+          <div className="pf-glass" style={{ padding: "30px 24px", textAlign: "center", borderRadius: 16 }}>
+            <div style={{ color: "var(--pf-success)", display: "flex", alignItems: "center", justifyContent: "center", gap: 10, fontWeight: 700, fontSize: 15 }}>
+              <CheckCircle2 size={20} /> Queue is clear! All orders are up to date.
             </div>
           </div>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             {urgentOrders.map((order) => {
               const items = getOrderItems(order.id);
               const isNew = order.status === "ORDER_RECEIVED";
@@ -459,20 +459,21 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
                   key={order.id}
                   className="pf-glass pf-card-hover"
                   style={{
-                    padding: 16,
+                    padding: "18px 22px",
+                    borderRadius: 16,
                     border: isNew ? "1.5px solid var(--pf-blue-400)" : "1px solid var(--pf-border-subtle)",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
                     flexWrap: "wrap",
-                    gap: 12,
+                    gap: 14,
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
                     <div
                       style={{
-                        width: 40,
-                        height: 40,
+                        width: 44,
+                        height: 44,
                         borderRadius: "var(--pf-radius-md)",
                         background: isNew ? "rgba(59, 130, 246, 0.1)" : "rgba(249, 115, 22, 0.1)",
                         display: "flex",
@@ -481,41 +482,43 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
                         color: isNew ? "var(--pf-blue-600)" : "var(--pf-pending)",
                       }}
                     >
-                      <Printer size={20} />
+                      <Printer size={22} />
                     </div>
 
                     <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <span style={{ fontWeight: 800, fontSize: 15 }}>#{order.orderNumber}</span>
-                        <span className="pf-badge pf-badge-blue" style={{ fontSize: 11 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <span style={{ fontWeight: 800, fontSize: 16 }}>#{order.orderNumber}</span>
+                        <span className="pf-badge pf-badge-blue" style={{ fontSize: 12 }}>
                           {ORDER_STATUS_LABELS[order.status]}
                         </span>
-                        <span style={{ fontSize: 13, color: "var(--pf-text-secondary)" }}>
+                        <span style={{ fontSize: 14, color: "var(--pf-text-secondary)" }}>
                           • {order.customerName}
                         </span>
                       </div>
 
-                      <div style={{ fontSize: 12, color: "var(--pf-text-tertiary)", marginTop: 2 }}>
+                      <div style={{ fontSize: 13, color: "var(--pf-text-tertiary)", marginTop: 3 }}>
                         {items.map((i) => `${i.documentName} (${i.pageCount} pgs × ${i.copies} ${i.paperSize} ${i.colorMode})`).join(", ")}
                       </div>
                     </div>
                   </div>
 
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <span style={{ fontWeight: 800, fontSize: 15, color: "var(--pf-text-primary)" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                    <span style={{ fontWeight: 800, fontSize: 16, color: "var(--pf-text-primary)" }}>
                       {formatCurrency(order.totalAmount)}
                     </span>
 
                     <button
                       onClick={() => setInspectingOrder(order)}
-                      className="pf-btn pf-btn-secondary pf-btn-sm"
+                      className="pf-btn pf-btn-secondary"
+                      style={{ padding: "8px 16px", fontSize: 13 }}
                     >
                       Job Ticket
                     </button>
 
                     <button
                       onClick={() => handleQuickAdvance(order)}
-                      className="pf-btn pf-btn-primary pf-btn-sm"
+                      className="pf-btn pf-btn-primary"
+                      style={{ padding: "8px 18px", fontSize: 13 }}
                     >
                       {isNew ? "Accept" : "Mark Ready"}
                     </button>
@@ -529,52 +532,54 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
 
       {/* Machine & Hardware Status */}
       <div>
-        <div className="pf-section-title">Hardware & Station Status</div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
-          <div className="pf-glass" style={{ padding: 18 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <HardDrive size={18} color="var(--pf-blue-600)" />
-                <span style={{ fontWeight: 700, fontSize: 14 }}>LaserJet Enterprise (B&W)</span>
+        <div className="pf-section-title" style={{ fontSize: 14, fontWeight: 700, marginBottom: 14 }}>
+          Hardware & Station Status
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 20 }}>
+          <div className="pf-glass" style={{ padding: "22px 24px", borderRadius: 16 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <HardDrive size={20} color="var(--pf-blue-600)" />
+                <span style={{ fontWeight: 700, fontSize: 15 }}>LaserJet Enterprise (B&W)</span>
               </div>
-              <span className="pf-badge pf-badge-green" style={{ fontSize: 11 }}>Online</span>
+              <span className="pf-badge pf-badge-green" style={{ fontSize: 12 }}>Online</span>
             </div>
-            <div style={{ fontSize: 12, color: "var(--pf-text-secondary)", marginBottom: 8 }}>
+            <div style={{ fontSize: 13, color: "var(--pf-text-secondary)", marginBottom: 10 }}>
               Paper Tray 1 (A4): 85% • Black Toner: 92%
             </div>
-            <div className="pf-progress">
+            <div className="pf-progress" style={{ height: 7, borderRadius: 6 }}>
               <div className="pf-progress-bar" style={{ width: "92%" }} />
             </div>
           </div>
 
-          <div className="pf-glass" style={{ padding: 18 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <HardDrive size={18} color="var(--pf-aqua-500)" />
-                <span style={{ fontWeight: 700, fontSize: 14 }}>Canon Color Pro (A4/A3)</span>
+          <div className="pf-glass" style={{ padding: "22px 24px", borderRadius: 16 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <HardDrive size={20} color="var(--pf-aqua-500)" />
+                <span style={{ fontWeight: 700, fontSize: 15 }}>Canon Color Pro (A4/A3)</span>
               </div>
-              <span className="pf-badge pf-badge-green" style={{ fontSize: 11 }}>Online</span>
+              <span className="pf-badge pf-badge-green" style={{ fontSize: 12 }}>Online</span>
             </div>
-            <div style={{ fontSize: 12, color: "var(--pf-text-secondary)", marginBottom: 8 }}>
+            <div style={{ fontSize: 13, color: "var(--pf-text-secondary)", marginBottom: 10 }}>
               Paper Tray 2 (A3): 60% • CMYK Cartridges: 74%
             </div>
-            <div className="pf-progress">
+            <div className="pf-progress" style={{ height: 7, borderRadius: 6 }}>
               <div className="pf-progress-bar" style={{ width: "74%" }} />
             </div>
           </div>
 
-          <div className="pf-glass" style={{ padding: 18 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <Layers size={18} color="var(--pf-warning)" />
-                <span style={{ fontWeight: 700, fontSize: 14 }}>Heavy Spiral & Lamination</span>
+          <div className="pf-glass" style={{ padding: "22px 24px", borderRadius: 16 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <Layers size={20} color="var(--pf-warning)" />
+                <span style={{ fontWeight: 700, fontSize: 15 }}>Heavy Spiral & Lamination</span>
               </div>
-              <span className="pf-badge pf-badge-green" style={{ fontSize: 11 }}>Ready</span>
+              <span className="pf-badge pf-badge-green" style={{ fontSize: 12 }}>Ready</span>
             </div>
-            <div style={{ fontSize: 12, color: "var(--pf-text-secondary)", marginBottom: 8 }}>
+            <div style={{ fontSize: 13, color: "var(--pf-text-secondary)", marginBottom: 10 }}>
               Coil stock: 240 units • Thermal pouches: 180 units
             </div>
-            <div className="pf-progress">
+            <div className="pf-progress" style={{ height: 7, borderRadius: 6 }}>
               <div className="pf-progress-bar" style={{ width: "88%" }} />
             </div>
           </div>

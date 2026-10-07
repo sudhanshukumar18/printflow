@@ -398,7 +398,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
   const userInitial = (displayName.charAt(0) || "S").toUpperCase();
 
   return (
-    <div className="pf-animate-in" style={{ paddingBottom: 48, maxWidth: 1100, margin: "0 auto" }}>
+    <div className="pf-animate-in" style={{ paddingBottom: 48, width: "100%", maxWidth: "100%" }}>
       {/* Page Title & Subtitle + 1-Click Counter Standee Button */}
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 28, flexWrap: "wrap", gap: 14 }}>
         <div>

@@ -130,10 +130,10 @@ export function OwnerServices() {
       {/* Header */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20 }}>
         <div>
-          <h1 style={{ fontSize: 22, fontWeight: 800, color: "var(--pf-text-primary)" }}>
+          <h1 style={{ fontSize: 32, fontWeight: 900, color: "var(--pf-text-primary)", letterSpacing: "-0.02em", margin: "0 0 6px 0" }}>
             Pricing & Services
           </h1>
-          <p style={{ fontSize: 13, color: "var(--pf-text-tertiary)" }}>
+          <p style={{ fontSize: 15, color: "var(--pf-text-tertiary)", margin: 0 }}>
             Configure standard printing rates and finishing options for customers
           </p>
         </div>

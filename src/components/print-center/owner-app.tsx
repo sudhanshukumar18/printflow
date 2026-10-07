@@ -324,11 +324,11 @@ export function OwnerApp() {
           style={{
             background: "linear-gradient(90deg, #eff6ff 0%, #eef2ff 100%)",
             borderBottom: "1px solid rgba(199, 210, 254, 0.7)",
-            padding: "8px 24px",
+            padding: "10px 32px",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            fontSize: 12.5,
+            fontSize: 13,
             color: "#3730a3",
             fontWeight: 500,
           }}
@@ -336,9 +336,9 @@ export function OwnerApp() {
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <div
               style={{
-                width: 24,
-                height: 24,
-                borderRadius: 6,
+                width: 26,
+                height: 26,
+                borderRadius: 7,
                 background: "rgba(99, 102, 241, 0.12)",
                 display: "flex",
                 alignItems: "center",
@@ -347,7 +347,7 @@ export function OwnerApp() {
                 flexShrink: 0,
               }}
             >
-              <Sparkles size={13} />
+              <Sparkles size={14} />
             </div>
             <span>
               <strong style={{ fontWeight: 700, color: "#1e1b4b" }}>7-Day Free Starter Trial</strong>
@@ -358,9 +358,9 @@ export function OwnerApp() {
 
           <span
             style={{
-              fontSize: 11,
+              fontSize: 11.5,
               fontWeight: 800,
-              padding: "2px 8px",
+              padding: "3px 10px",
               borderRadius: 100,
               background: "rgba(99, 102, 241, 0.1)",
               color: "#4338ca",
@@ -376,11 +376,11 @@ export function OwnerApp() {
           style={{
             background: "#fef2f2",
             borderBottom: "1px solid #fecaca",
-            padding: "8px 24px",
+            padding: "10px 32px",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            fontSize: 12.5,
+            fontSize: 13,
             color: "#991b1b",
             fontWeight: 500,
           }}
@@ -388,9 +388,9 @@ export function OwnerApp() {
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <div
               style={{
-                width: 24,
-                height: 24,
-                borderRadius: 6,
+                width: 26,
+                height: 26,
+                borderRadius: 7,
                 background: "#fee2e2",
                 display: "flex",
                 alignItems: "center",
@@ -399,7 +399,7 @@ export function OwnerApp() {
                 flexShrink: 0,
               }}
             >
-              <Lock size={13} />
+              <Lock size={14} />
             </div>
             <span>
               <strong style={{ fontWeight: 700 }}>Trial Expired (Read-Only)</strong>
@@ -411,7 +411,7 @@ export function OwnerApp() {
           <Link
             href="/admin"
             style={{
-              fontSize: 11,
+              fontSize: 11.5,
               fontWeight: 800,
               color: "#991b1b",
               textDecoration: "underline",
@@ -429,8 +429,8 @@ export function OwnerApp() {
           position: "sticky",
           top: 0,
           zIndex: 30,
-          padding: "10px 24px",
-          minHeight: 56,
+          padding: "12px 32px",
+          minHeight: 64,
           background: "rgba(255, 255, 255, 0.8)",
           backdropFilter: "blur(20px)",
           WebkitBackdropFilter: "blur(20px)",
@@ -538,9 +538,10 @@ export function OwnerApp() {
 
 
       {/* Main Content Area */}
-      <main className="pf-container-wide" style={{ paddingTop: 20 }}>
+      <main className="pf-container-wide" style={{ paddingTop: 26, paddingBottom: 60 }}>
         {renderContent()}
       </main>
+
 
       {/* Mobile Bottom Bar (visible on narrow screens) */}
       <nav className="pf-bottom-nav pf-glass-nav" style={{ display: "none" }}>

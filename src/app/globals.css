@@ -706,7 +706,7 @@ body {
 
 /* ── Stats Card ── */
 .pf-stat-card {
-  padding: 20px;
+  padding: 24px;
   border-radius: var(--pf-radius-xl);
   background: var(--pf-glass-bg);
   backdrop-filter: blur(var(--pf-glass-blur));
@@ -714,15 +714,15 @@ body {
 }
 
 .pf-stat-value {
-  font-size: 28px;
-  font-weight: 700;
+  font-size: 32px;
+  font-weight: 800;
   color: var(--pf-text-primary);
   line-height: 1.2;
 }
 
 .pf-stat-label {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--pf-text-tertiary);
   margin-top: 4px;
 }
@@ -780,10 +780,19 @@ body {
 }
 
 .pf-container-wide {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0 24px;
+  max-width: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0 32px;
+  box-sizing: border-box;
 }
+
+@media (max-width: 768px) {
+  .pf-container-wide {
+    padding: 0 16px;
+  }
+}
+
 
 /* ── Scrollbar ── */
 ::-webkit-scrollbar {

@@ -132,12 +132,12 @@ export function OwnerAnalytics() {
   return (
     <div className="pf-animate-in" style={{ paddingBottom: 40 }}>
       {/* Header */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 20, flexWrap: "wrap", gap: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 24, flexWrap: "wrap", gap: 14 }}>
         <div>
-          <h1 style={{ fontSize: 22, fontWeight: 800, color: "var(--pf-text-primary)" }}>
+          <h1 style={{ fontSize: 32, fontWeight: 900, color: "var(--pf-text-primary)", letterSpacing: "-0.02em", margin: "0 0 6px 0" }}>
             Revenue & Analytics
           </h1>
-          <p style={{ fontSize: 13, color: "var(--pf-text-tertiary)" }}>
+          <p style={{ fontSize: 15, color: "var(--pf-text-tertiary)", margin: 0 }}>
             Real-time sales performance, machine usage, and customer printing trends
           </p>
         </div>
@@ -221,9 +221,9 @@ export function OwnerAnalytics() {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-          gap: 16,
-          marginBottom: 24,
+          gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+          gap: 20,
+          marginBottom: 28,
         }}
       >
         <div className="pf-stat-card">
