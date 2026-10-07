@@ -203,6 +203,11 @@ export interface PrintOrder {
   documentPurged?: boolean;
   documentPurgedAt?: string;
   totalFileSize?: number;
+  paymentMethod?: "UPI" | "COUNTER" | "CASH";
+  upiRefNumber?: string;
+  upiApp?: string;
+  paymentVerifiedAt?: string;
+  paymentVerifiedBy?: string;
 }
 
 // ── Document Retention Policy ──
@@ -267,13 +272,15 @@ export interface OrderStatusHistory {
 export interface Payment {
   id: string;
   orderId: string;
-  provider: "RAZORPAY";
-  providerOrderId?: string;
-  providerPaymentId?: string;
+  provider: "UPI" | "COUNTER";
+  upiId?: string;
+  upiRefNumber?: string;
+  upiApp?: string;
   amount: number;
   currency: string;
   status: PaymentStatus;
   verifiedAt?: string;
+  verifiedBy?: string;
   createdAt: string;
 }
 

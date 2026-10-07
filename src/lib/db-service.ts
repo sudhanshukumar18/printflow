@@ -18,7 +18,7 @@ import {
   orderBy,
 } from "firebase/firestore";
 import { db } from "./firebase";
-import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus, SubscriptionPlan, SubscriptionStatus, PlatformConfig } from "./types";
+import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus, PaymentStatus, SubscriptionPlan, SubscriptionStatus, PlatformConfig } from "./types";
 import { DEFAULT_PLATFORM_CONFIG } from "./types";
 import { slugify, SOLE_ADMIN_EMAIL } from "./multi-shop";
 import { calculateTrialExpiry, DEFAULT_SUBSCRIPTION_PLANS } from "./subscription";
@@ -352,6 +352,46 @@ export async function updateOrderStatusInDB(orderId: string, status: OrderStatus
     return true;
   } catch (error) {
     console.error("Error updating order status in Firestore:", error);
+    return false;
+  }
+}
+
+export async function updateOrderPaymentStatusInDB(
+  orderId: string,
+  paymentStatus: PaymentStatus,
+  details?: {
+    upiRefNumber?: string;
+    upiApp?: string;
+    verifiedBy?: string;
+    advanceToStatus?: OrderStatus;
+  }
+): Promise<boolean> {
+  try {
+    const orderRef = doc(db, ORDERS_COL, orderId);
+    const updateData: Record<string, unknown> = {
+      paymentStatus,
+      updatedAt: new Date().toISOString(),
+    };
+    if (paymentStatus === "PAID") {
+      updateData.paymentVerifiedAt = new Date().toISOString();
+      if (details?.verifiedBy) updateData.paymentVerifiedBy = details.verifiedBy;
+    }
+    if (details?.upiRefNumber) {
+      updateData.upiRefNumber = details.upiRefNumber;
+    }
+    if (details?.upiApp) {
+      updateData.upiApp = details.upiApp;
+    }
+    if (details?.advanceToStatus) {
+      updateData.status = details.advanceToStatus;
+      if (details.advanceToStatus === "ACCEPTED") updateData.acceptedAt = new Date().toISOString();
+      if (details.advanceToStatus === "PRINTING") updateData.printingStartedAt = new Date().toISOString();
+    }
+
+    await updateDoc(orderRef, updateData);
+    return true;
+  } catch (error) {
+    console.error("Error updating payment status in Firestore:", error);
     return false;
   }
 }

@@ -10,6 +10,7 @@ import type {
   PrintOrder,
   OrderItem,
   OrderStatus,
+  PaymentStatus,
   Notification,
   UploadFile,
   PrintConfiguration,
@@ -22,9 +23,11 @@ import { generateOrderNumber } from "@/lib/utils";
 import {
   saveOrderToDB,
   updateOrderStatusInDB,
+  updateOrderPaymentStatusInDB,
   subscribeToAllOrders,
   getAllOrdersFromDB,
 } from "@/lib/db-service";
+import { playPrintFlowNewOrderAlert } from "@/lib/sound-service";
 
 interface OrderStoreContextType {
   // Orders
@@ -36,6 +39,16 @@ interface OrderStoreContextType {
   getCenterOrders: (centerId: string) => PrintOrder[];
   createOrder: (order: Omit<PrintOrder, "id" | "orderNumber">, items: Omit<OrderItem, "id" | "orderId">[]) => PrintOrder;
   updateOrderStatus: (orderId: string, newStatus: OrderStatus) => boolean;
+  updatePaymentStatus: (
+    orderId: string,
+    paymentStatus: PaymentStatus,
+    details?: {
+      upiRefNumber?: string;
+      upiApp?: string;
+      verifiedBy?: string;
+      advanceToStatus?: OrderStatus;
+    }
+  ) => boolean;
 
   // Storage & Document Retention
   documentRetentionPolicy: DocumentRetentionPolicy;
@@ -352,6 +365,69 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
     [orders, documentRetentionPolicy]
   );
 
+  const updatePaymentStatus = useCallback(
+    (
+      orderId: string,
+      paymentStatus: PaymentStatus,
+      details?: {
+        upiRefNumber?: string;
+        upiApp?: string;
+        verifiedBy?: string;
+        advanceToStatus?: OrderStatus;
+      }
+    ) => {
+      const order = orders.find((o) => o.id === orderId);
+      if (!order) return false;
+
+      const now = new Date().toISOString();
+      const updates: Partial<PrintOrder> = {
+        paymentStatus,
+      };
+
+      if (paymentStatus === "PAID") {
+        updates.paymentVerifiedAt = now;
+        if (details?.verifiedBy) updates.paymentVerifiedBy = details.verifiedBy;
+      }
+      if (details?.upiRefNumber) {
+        updates.upiRefNumber = details.upiRefNumber;
+      }
+      if (details?.upiApp) {
+        updates.upiApp = details.upiApp;
+      }
+      if (details?.advanceToStatus) {
+        updates.status = details.advanceToStatus;
+        if (details.advanceToStatus === "ACCEPTED") updates.acceptedAt = now;
+        if (details.advanceToStatus === "PRINTING") updates.printingStartedAt = now;
+      }
+
+      setOrders((prev) =>
+        prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o))
+      );
+
+      // Persist to Cloud Firestore database
+      updateOrderPaymentStatusInDB(orderId, paymentStatus, details).catch((err) =>
+        console.error("Firestore payment status update error:", err)
+      );
+
+      if (paymentStatus === "PAID") {
+        const notif: Notification = {
+          id: `notif_${Date.now()}`,
+          userId: order.customerId,
+          orderId: order.id,
+          type: "PAYMENT_SUCCESSFUL",
+          title: "Payment Verified",
+          message: `Your ₹${order.totalAmount} UPI payment for order #${order.orderNumber} has been verified.`,
+          read: false,
+          createdAt: now,
+        };
+        setNotifications((prev) => [notif, ...prev]);
+      }
+
+      return true;
+    },
+    [orders]
+  );
+
   // ── Document Storage Management ──
 
   // Purge document for a specific order
@@ -587,6 +663,7 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         getCenterOrders,
         createOrder,
         updateOrderStatus,
+        updatePaymentStatus,
         documentRetentionPolicy,
         setDocumentRetentionPolicy,
         purgeOrderDocuments,

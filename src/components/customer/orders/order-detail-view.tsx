@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { ArrowLeft, Check, Loader2, Circle } from "lucide-react";
+import { ArrowLeft, Check, Loader2, Circle, ShieldCheck, Clock, CheckCircle2 } from "lucide-react";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import {
@@ -172,7 +172,7 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
       {/* Payment */}
       <div className="pf-glass pf-animate-in pf-animate-in-delay-2" style={{ padding: 20 }}>
         <h3 style={{ fontSize: 13, fontWeight: 600, color: "var(--pf-text-tertiary)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 14 }}>
-          Payment
+          Payment & Verification
         </h3>
 
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 14, marginBottom: 6 }}>
@@ -190,10 +190,57 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
           <span style={{ fontSize: 16, fontWeight: 700 }}>Total</span>
           <span className="pf-price-total">{formatCurrency(order.totalAmount)}</span>
         </div>
-        <div style={{ marginTop: 8 }}>
-          <span className={`pf-badge ${order.paymentStatus === "PAID" ? "pf-badge-green" : "pf-badge-yellow"}`}>
-            {order.paymentStatus === "PAID" ? "✓ Paid" : "Pending"}
-          </span>
+
+        {/* UPI Payment Status Card */}
+        <div style={{ marginTop: 14 }}>
+          {order.paymentStatus === "PAID" ? (
+            <div
+              style={{
+                background: "#f0fdf4",
+                border: "1.5px solid #86efac",
+                borderRadius: "12px",
+                padding: "12px 14px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
+                <span style={{ color: "#15803d", fontWeight: 800, fontSize: 13, display: "flex", alignItems: "center", gap: 5 }}>
+                  <CheckCircle2 size={15} /> Paid via UPI
+                </span>
+                <span style={{ fontSize: 11, color: "#166534" }}>
+                  {order.paymentVerifiedAt ? new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(order.paymentVerifiedAt)) : "Verified"}
+                </span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#166534" }}>
+                <span>Method: {order.upiApp || "Direct UPI"}</span>
+                {order.upiRefNumber && (
+                  <span>
+                    UTR: <code>{order.upiRefNumber.length > 6 ? `${order.upiRefNumber.slice(0, 6)}••••` : order.upiRefNumber}</code>
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div
+              style={{
+                background: "#fffbeb",
+                border: "1.5px solid #fde68a",
+                borderRadius: "12px",
+                padding: "14px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 6, color: "#b45309", fontWeight: 800, fontSize: 13, marginBottom: 4 }}>
+                <Clock size={15} />
+                <span>PAYMENT PENDING</span>
+              </div>
+              <p style={{ fontSize: 13, color: "#78350f", margin: "0 0 8px 0" }}>
+                Your order has been received. We&apos;re checking your payment with the print counter...
+              </p>
+              <div style={{ fontSize: 12, fontWeight: 700, color: "#92400e", background: "#fef3c7", padding: "6px 10px", borderRadius: 8, display: "flex", alignItems: "center", gap: 6 }}>
+                <ShieldCheck size={14} color="#b45309" />
+                <span>⚠️ Don&apos;t pay again unless we ask you to.</span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

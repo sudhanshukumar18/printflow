@@ -9,8 +9,11 @@ import { useOrderStore } from "@/contexts/order-store-context";
 import { useAuth } from "@/contexts/auth-context";
 import { calculatePrice, getPageRate, SERVICE_DISPLAY_NAMES, SERVICE_CATEGORIES } from "@/lib/pricing";
 import { PRINT_PRESETS } from "@/lib/presets";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, generateOrderNumber } from "@/lib/utils";
 import { DEMO_PRICING_RULES, DEMO_SERVICES } from "@/lib/mock-data";
+import { getShopFromDB } from "@/lib/db-service";
+import { getShopById } from "@/lib/multi-shop";
+import { UpiCheckoutModal } from "../checkout/upi-checkout-modal";
 import type { PaperSize, ColorMode, Sides, Orientation, ServiceType, OrderItemService, PrintPreset } from "@/lib/types";
 import {
   PAPER_SIZE_LABELS,
@@ -44,8 +47,15 @@ export function PrintConfigScreen({ onBack, onCheckout, isCheckout }: PrintConfi
   const [customerNotes, setCustomerNotes] = useState("");
   const [contactError, setContactError] = useState("");
   const [createdOrderNumber, setCreatedOrderNumber] = useState("");
+  const [showUpiModal, setShowUpiModal] = useState(false);
+  const [provisionalOrderNumber, setProvisionalOrderNumber] = useState("");
+  const [targetShop, setTargetShop] = useState<{ id: string; name: string; upiId: string }>({
+    id: "center_001",
+    name: "QuickPrint Hub",
+    upiId: "quickprint@okhdfcbank",
+  });
 
-  // Load saved customer contact
+  // Load saved customer contact and target shop
   React.useEffect(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("printflow_customer_contact");
@@ -61,6 +71,26 @@ export function PrintConfigScreen({ onBack, onCheckout, isCheckout }: PrintConfi
         setCustomerName(user.fullName);
         if (user.phone) setCustomerPhone(user.phone);
       }
+
+      const centerId = localStorage.getItem("printflow_target_center_id") || "center_001";
+      getShopFromDB(centerId).then((shop) => {
+        if (shop) {
+          setTargetShop({
+            id: shop.id,
+            name: shop.name,
+            upiId: shop.upiId || "quickprint@okhdfcbank",
+          });
+        } else {
+          const local = getShopById(centerId);
+          if (local) {
+            setTargetShop({
+              id: local.id,
+              name: local.name,
+              upiId: local.upiId || "quickprint@okhdfcbank",
+            });
+          }
+        }
+      });
     }
   }, [user]);
 
@@ -104,7 +134,7 @@ export function PrintConfigScreen({ onBack, onCheckout, isCheckout }: PrintConfi
     presetServices.forEach((s) => toggleService(s));
   };
 
-  const handlePlaceOrder = () => {
+  const handleInitiatePayment = () => {
     if (!customerName.trim()) {
       setContactError("Please enter your name so the print center knows whose order this is.");
       return;
@@ -123,22 +153,23 @@ export function PrintConfigScreen({ onBack, onCheckout, isCheckout }: PrintConfi
       );
     }
 
-    let targetCenterId = "center_001";
-    if (typeof window !== "undefined") {
-      const savedTarget = localStorage.getItem("printflow_target_center_id");
-      if (savedTarget) {
-        targetCenterId = savedTarget;
-      }
-    }
+    const orderNum = generateOrderNumber();
+    setProvisionalOrderNumber(orderNum);
+    setShowUpiModal(true);
+  };
 
+  const handleUpiPaymentConfirmed = (details: { upiRefNumber?: string; upiApp: string }) => {
     const order = createOrder(
       {
         customerId: user?.id || `cust_${Date.now()}`,
         customerName: customerName.trim(),
         customerNotes: customerNotes.trim() || undefined,
-        printCenterId: targetCenterId,
+        printCenterId: targetShop.id,
         status: "ORDER_RECEIVED",
-        paymentStatus: "PAID", // Mock: payment assumed successful
+        paymentStatus: "PENDING",
+        paymentMethod: "UPI",
+        upiRefNumber: details.upiRefNumber,
+        upiApp: details.upiApp,
         subtotal: priceBreakdown.printingSubtotal,
         serviceTotal: priceBreakdown.serviceTotal,
         deliveryFee: 0,
@@ -180,7 +211,6 @@ export function PrintConfigScreen({ onBack, onCheckout, isCheckout }: PrintConfi
     );
 
     setCreatedOrderNumber(order.orderNumber);
-    setShowSuccess(true);
     setTimeout(() => {
       resetPrintConfig();
       clearUploadFiles();
@@ -382,11 +412,27 @@ export function PrintConfigScreen({ onBack, onCheckout, isCheckout }: PrintConfi
 
         <button
           className="pf-btn pf-btn-primary pf-btn-full pf-btn-lg"
-          onClick={handlePlaceOrder}
+          onClick={handleInitiatePayment}
         >
           <ShoppingCart size={18} />
-          Pay {formatCurrency(priceBreakdown.total)} & Place Order
+          Pay {formatCurrency(priceBreakdown.total)} via UPI & Place Order
         </button>
+
+        {/* Dedicated Direct UPI Checkout Modal */}
+        <UpiCheckoutModal
+          isOpen={showUpiModal}
+          onClose={() => {
+            setShowUpiModal(false);
+            if (createdOrderNumber) {
+              onBack();
+            }
+          }}
+          orderNumber={createdOrderNumber || provisionalOrderNumber || "PF1024"}
+          amount={priceBreakdown.total}
+          shopName={targetShop.name}
+          shopUpiId={targetShop.upiId}
+          onPaymentConfirmed={handleUpiPaymentConfirmed}
+        />
       </div>
     );
   }

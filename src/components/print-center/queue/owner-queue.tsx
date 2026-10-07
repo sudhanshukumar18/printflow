@@ -244,6 +244,15 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
                     >
                       {ORDER_STATUS_LABELS[order.status]}
                     </span>
+                    {order.paymentStatus === "PAID" ? (
+                      <span className="pf-badge pf-badge-green" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
+                        <CheckCircle2 size={11} /> UPI Paid
+                      </span>
+                    ) : (
+                      <span className="pf-badge pf-badge-yellow" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
+                        <Clock size={11} /> Verify UPI
+                      </span>
+                    )}
                     {isUrgent && (
                       <span className="pf-badge pf-badge-red" style={{ fontSize: 10, animation: "timelinePulse 2s infinite" }}>
                         Action Required
