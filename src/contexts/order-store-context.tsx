@@ -19,7 +19,7 @@ import type {
   DocumentRetentionPolicy,
 } from "@/lib/types";
 import { ORDER_STATUS_TRANSITIONS, ORDER_STATUS_LABELS } from "@/lib/types";
-import { generateOrderNumber } from "@/lib/utils";
+import { generateOrderNumber, formatCurrency } from "@/lib/utils";
 import {
   saveOrderToDB,
   updateOrderStatusInDB,
@@ -27,7 +27,7 @@ import {
   subscribeToAllOrders,
   getAllOrdersFromDB,
 } from "@/lib/db-service";
-import { playPrintFlowNewOrderAlert } from "@/lib/sound-service";
+
 
 interface OrderStoreContextType {
   // Orders
@@ -195,21 +195,67 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
   }, [notifications]);
 
 
-  // Real-time Cloud Firestore synchronization
+  // Real-time Cloud Firestore synchronization & Cross-tab local sync
   useEffect(() => {
     getAllOrdersFromDB().then((dbOrders) => {
       if (dbOrders && dbOrders.length > 0) {
-        setOrders(dbOrders);
+        setOrders((prev) => {
+          const map = new Map<string, PrintOrder>();
+          prev.forEach((o) => map.set(o.id, o));
+          dbOrders.forEach((o) => map.set(o.id, o));
+          return Array.from(map.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        });
       }
     });
 
     const unsubscribe = subscribeToAllOrders((dbOrders) => {
-      if (dbOrders) {
-        setOrders(dbOrders);
+      if (dbOrders && dbOrders.length > 0) {
+        setOrders((prev) => {
+          const map = new Map<string, PrintOrder>();
+          prev.forEach((o) => map.set(o.id, o));
+          dbOrders.forEach((o) => map.set(o.id, o));
+          return Array.from(map.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        });
       }
     });
 
-    return () => unsubscribe();
+    // Cross-tab real-time synchronization via storage event
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === "printflow_orders" && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setOrders((prev) => {
+              const map = new Map<string, PrintOrder>();
+              prev.forEach((o) => map.set(o.id, o));
+              parsed.forEach((o) => map.set(o.id, o));
+              return Array.from(map.values()).sort(
+                (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+              );
+            });
+          }
+        } catch {}
+      }
+      if (e.key === "printflow_order_items" && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (Array.isArray(parsed)) {
+            setOrderItems(parsed);
+          }
+        } catch {}
+      }
+    };
+
+    window.addEventListener("storage", handleStorageChange);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener("storage", handleStorageChange);
+    };
   }, []);
 
   // ── Orders ──
@@ -253,23 +299,53 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
       setOrders((prev) => [newOrder, ...prev]);
       setOrderItems((prev) => [...newItems, ...prev]);
 
+      // Save to localStorage immediately
+      try {
+        const existingRaw = localStorage.getItem("printflow_orders");
+        const existing = existingRaw ? JSON.parse(existingRaw) : [];
+        const updated = [newOrder, ...existing.filter((o: PrintOrder) => o.id !== newOrder.id)];
+        localStorage.setItem("printflow_orders", JSON.stringify(updated));
+
+        const existingItemsRaw = localStorage.getItem("printflow_order_items");
+        const existingItems = existingItemsRaw ? JSON.parse(existingItemsRaw) : [];
+        localStorage.setItem("printflow_order_items", JSON.stringify([...newItems, ...existingItems]));
+      } catch {}
+
       // Persist to Cloud Firestore database
       saveOrderToDB(newOrder, newItems).catch((err) =>
         console.error("Firestore order persistence error:", err)
       );
 
-      // Create notification
+      // Create notification for customer
       const notif: Notification = {
         id: `notif_${Date.now()}`,
         userId: orderData.customerId,
         orderId: newOrder.id,
         type: "ORDER_RECEIVED",
-        title: "Order Placed",
-        message: `Your order #${newOrder.orderNumber} has been placed successfully.`,
+        title: "Order Submitted",
+        message: `Your order #${newOrder.orderNumber} has been submitted. Waiting for shop confirmation.`,
         read: false,
         createdAt: new Date().toISOString(),
       };
-      setNotifications((prev) => [notif, ...prev]);
+
+      // Create notification for shop owner
+      const ownerNotif: Notification = {
+        id: `notif_${Date.now()}_owner`,
+        userId: "all",
+        orderId: newOrder.id,
+        type: "ORDER_RECEIVED",
+        title: `New Order #${newOrder.orderNumber}`,
+        message: `${newOrder.customerName || "Customer"} submitted order for ${formatCurrency(newOrder.totalAmount)}. Payment verification pending.`,
+        read: false,
+        createdAt: new Date().toISOString(),
+      };
+
+      setNotifications((prev) => [ownerNotif, notif, ...prev]);
+
+      // Trigger custom window events for immediate same-page updates
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("printflow:order-placed", { detail: newOrder }));
+      }
 
       return newOrder;
     },

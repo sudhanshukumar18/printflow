@@ -12,11 +12,12 @@ import { PrintConfigScreen } from "../configuration/print-config-screen";
 
 interface UploadFlowProps {
   onBack: () => void;
+  onNavigateToOrders?: () => void;
 }
 
 type FlowStep = "upload" | "configure" | "checkout";
 
-export function UploadFlow({ onBack }: UploadFlowProps) {
+export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
   const [step, setStep] = useState<FlowStep>("upload");
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -32,19 +33,61 @@ export function UploadFlow({ onBack }: UploadFlowProps) {
     return null;
   };
 
-  const simulateUpload = useCallback((fileId: string) => {
-    let progress = 0;
-    const interval = setInterval(() => {
-      progress += Math.random() * 25 + 10;
-      if (progress >= 100) {
-        clearInterval(interval);
-        const mockPageCount = Math.floor(Math.random() * 50) + 1;
-        setUploadComplete(fileId, `doc_${Date.now()}`, mockPageCount);
-      } else {
-        setUploadProgress(fileId, Math.min(progress, 95));
+  const countDocumentPages = async (file: File): Promise<number> => {
+    if (file.type.startsWith("image/") || /\.(jpe?g|png|webp|gif|bmp|tiff)$/i.test(file.name)) {
+      return 1;
+    }
+
+    if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
+      try {
+        const buffer = await file.arrayBuffer();
+        const text = new TextDecoder("latin1").decode(buffer);
+
+        // Method 1: Check root /Pages /Count
+        const countRegex = /\/Type\s*\/Pages[^>]*\/Count\s+(\d+)/gi;
+        let match: RegExpExecArray | null;
+        let maxCount = 0;
+        while ((match = countRegex.exec(text)) !== null) {
+          const c = parseInt(match[1], 10);
+          if (c > maxCount) maxCount = c;
+        }
+        if (maxCount > 0) return maxCount;
+
+        // Method 2: Count all leaf page objects /Type /Page
+        const pageMatches = text.match(/\/Type\s*\/Page\b/g);
+        if (pageMatches && pageMatches.length > 0) {
+          return pageMatches.length;
+        }
+
+        return 1;
+      } catch (err) {
+        console.warn("Could not parse PDF page count, defaulting to 1:", err);
+        return 1;
       }
-    }, 400);
-  }, [setUploadProgress, setUploadComplete]);
+    }
+
+    return 1;
+  };
+
+  const simulateUpload = useCallback(
+    (fileId: string, fileObj?: File) => {
+      let progress = 0;
+      const interval = setInterval(async () => {
+        progress += Math.random() * 35 + 25;
+        if (progress >= 100) {
+          clearInterval(interval);
+          let realPages = 1;
+          if (fileObj) {
+            realPages = await countDocumentPages(fileObj);
+          }
+          setUploadComplete(fileId, `doc_${Date.now()}`, Math.max(1, realPages));
+        } else {
+          setUploadProgress(fileId, Math.min(progress, 95));
+        }
+      }, 200);
+    },
+    [setUploadProgress, setUploadComplete]
+  );
 
   const handleFiles = useCallback((files: FileList | File[]) => {
     Array.from(files).forEach((file) => {
@@ -58,7 +101,7 @@ export function UploadFlow({ onBack }: UploadFlowProps) {
       setTimeout(() => {
         const uploadFile = document.querySelector(`[data-file-name="${file.name}"]`);
         const fileId = uploadFile?.getAttribute("data-file-id") || "";
-        if (fileId) simulateUpload(fileId);
+        if (fileId) simulateUpload(fileId, file);
       }, 100);
     });
   }, [addUploadFile, simulateUpload]);
@@ -92,7 +135,7 @@ export function UploadFlow({ onBack }: UploadFlowProps) {
   React.useEffect(() => {
     uploadFiles.forEach((f) => {
       if (f.status === "idle") {
-        simulateUpload(f.id);
+        simulateUpload(f.id, f.file);
       }
     });
   }, [uploadFiles, simulateUpload]);
@@ -105,13 +148,24 @@ export function UploadFlow({ onBack }: UploadFlowProps) {
   };
 
   if (step === "configure") {
-    return <PrintConfigScreen onBack={() => setStep("upload")} onCheckout={() => setStep("checkout")} />;
+    return (
+      <PrintConfigScreen
+        onBack={() => setStep("upload")}
+        onCheckout={() => setStep("checkout")}
+        onNavigateToOrders={onNavigateToOrders}
+      />
+    );
   }
 
   if (step === "checkout") {
     return (
       <div style={{ paddingTop: 8 }}>
-        <PrintConfigScreen onBack={() => setStep("configure")} onCheckout={() => {}} isCheckout />
+        <PrintConfigScreen
+          onBack={() => setStep("configure")}
+          onCheckout={() => {}}
+          onNavigateToOrders={onNavigateToOrders}
+          isCheckout
+        />
       </div>
     );
   }
@@ -209,7 +263,7 @@ export function UploadFlow({ onBack }: UploadFlowProps) {
                       {file.pageCount && (
                         <>
                           <span>•</span>
-                          <span>{file.pageCount} pages</span>
+                          <span>{file.pageCount} {file.pageCount === 1 ? "page" : "pages"}</span>
                         </>
                       )}
                     </div>

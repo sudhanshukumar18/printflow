@@ -377,7 +377,7 @@ export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   PAYMENT_PENDING: "Payment Pending",
-  ORDER_RECEIVED: "Order Received",
+  ORDER_RECEIVED: "Order Submitted",
   ACCEPTED: "Accepted",
   PRINTING: "Printing",
   QUALITY_CHECK: "Quality Check",

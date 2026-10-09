@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import {
-  ArrowLeft, ArrowRight, Minus, Plus, Check,
+  ArrowLeft, ArrowRight, Minus, Plus, Check, Clock,
   BookOpen, FileText, Briefcase, User, ShoppingCart,
 } from "lucide-react";
 import { useOrderStore } from "@/contexts/order-store-context";
@@ -25,6 +25,7 @@ import {
 interface PrintConfigScreenProps {
   onBack: () => void;
   onCheckout: () => void;
+  onNavigateToOrders?: () => void;
   isCheckout?: boolean;
 }
 
@@ -35,7 +36,7 @@ const PRESET_ICONS: Record<string, React.ReactNode> = {
   User: <User size={20} />,
 };
 
-export function PrintConfigScreen({ onBack, onCheckout, isCheckout }: PrintConfigScreenProps) {
+export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCheckout }: PrintConfigScreenProps) {
   const { user } = useAuth();
   const { printConfig, setPrintConfig, selectedServices, toggleService, uploadFiles, createOrder, resetPrintConfig, clearUploadFiles } = useOrderStore();
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
@@ -222,27 +223,27 @@ export function PrintConfigScreen({ onBack, onCheckout, isCheckout }: PrintConfi
       <div style={{ paddingTop: 40, textAlign: "center" }} className="pf-animate-in">
         <div style={{
           width: 72, height: 72, borderRadius: "50%",
-          background: "linear-gradient(135deg, var(--pf-success), #059669)",
+          background: "linear-gradient(135deg, #f59e0b, #d97706)",
           display: "flex", alignItems: "center", justifyContent: "center",
           margin: "0 auto 20px",
-          boxShadow: "0 8px 24px rgba(16, 185, 129, 0.3)",
+          boxShadow: "0 8px 24px rgba(245, 158, 11, 0.25)",
         }}>
-          <Check size={36} color="white" />
+          <Clock size={36} color="white" />
         </div>
-        <h2 style={{ fontSize: 24, fontWeight: 800, marginBottom: 8 }}>Order Placed!</h2>
+        <h2 style={{ fontSize: 24, fontWeight: 800, marginBottom: 8 }}>Order Submitted</h2>
         <div style={{ display: "inline-block", padding: "4px 12px", background: "rgba(59, 130, 246, 0.1)", borderRadius: 100, color: "var(--pf-blue-600)", fontWeight: 700, fontSize: 13, marginBottom: 12 }}>
           Order #{createdOrderNumber || "PF1030"}
         </div>
         <p style={{ fontSize: 14, color: "var(--pf-text-secondary)", marginBottom: 4 }}>
-          Thank you, <strong>{customerName}</strong>! Your print job has been sent to QuickPrint Hub.
+          Your order has been sent to <strong>QuickPrint Hub</strong>.
         </p>
         <p style={{ fontSize: 13, color: "var(--pf-text-tertiary)", marginBottom: 24 }}>
-          You will receive a WhatsApp/SMS alert at <strong>{customerPhone}</strong> as soon as your prints are ready.
+          ⏳ Waiting for shop confirmation. We&apos;ll notify you when your order is accepted.
         </p>
 
         <div className="pf-glass" style={{ padding: 20, marginBottom: 24, textAlign: "left" }}>
           <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 10 }}>
-            <span style={{ color: "var(--pf-text-secondary)", fontSize: 14 }}>Amount Paid</span>
+            <span style={{ color: "var(--pf-text-secondary)", fontSize: 14 }}>Amount</span>
             <span style={{ fontSize: 20, fontWeight: 700 }} className="pf-price-total">
               {formatCurrency(priceBreakdown.total)}
             </span>
@@ -252,8 +253,14 @@ export function PrintConfigScreen({ onBack, onCheckout, isCheckout }: PrintConfi
           </div>
         </div>
 
-        <button className="pf-btn pf-btn-primary pf-btn-full pf-btn-lg" onClick={onBack}>
-          Done • Back to Home
+        <button
+          className="pf-btn pf-btn-primary pf-btn-full pf-btn-lg"
+          onClick={() => {
+            if (onNavigateToOrders) onNavigateToOrders();
+            else onBack();
+          }}
+        >
+          View Order
         </button>
       </div>
     );
@@ -424,8 +431,14 @@ export function PrintConfigScreen({ onBack, onCheckout, isCheckout }: PrintConfi
           onClose={() => {
             setShowUpiModal(false);
             if (createdOrderNumber) {
-              onBack();
+              if (onNavigateToOrders) onNavigateToOrders();
+              else onBack();
             }
+          }}
+          onViewOrder={() => {
+            setShowUpiModal(false);
+            if (onNavigateToOrders) onNavigateToOrders();
+            else onBack();
           }}
           orderNumber={createdOrderNumber || provisionalOrderNumber || "PF1024"}
           amount={priceBreakdown.total}

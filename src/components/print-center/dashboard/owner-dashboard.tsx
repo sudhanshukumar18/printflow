@@ -115,9 +115,31 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
 
   const ownerName = profileName || user?.fullName || "sudhanshu kumar";
 
-  // Dynamic metrics from actual live orders
-  const todayStr = new Date().toISOString().split("T")[0];
-  const todayOrders = orders.filter((o) => o.createdAt.startsWith(todayStr));
+  // Force re-render on order events
+  const [, setOrderRefreshTick] = useState(0);
+  React.useEffect(() => {
+    const handleOrderPlaced = () => {
+      setOrderRefreshTick((t) => t + 1);
+    };
+    window.addEventListener("printflow:order-placed", handleOrderPlaced);
+    return () => window.removeEventListener("printflow:order-placed", handleOrderPlaced);
+  }, []);
+
+  // Dynamic metrics from actual live orders in local calendar day
+  const isToday = (dateStr: string) => {
+    try {
+      const d = new Date(dateStr);
+      const now = new Date();
+      return (
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth() &&
+        d.getDate() === now.getDate()
+      );
+    } catch {
+      return false;
+    }
+  };
+  const todayOrders = orders.filter((o) => isToday(o.createdAt));
   const revenueToday = todayOrders
     .filter((o) => o.paymentStatus === "PAID" || o.status !== "CANCELLED")
     .reduce((sum, o) => sum + (o.totalAmount || 0), 0);

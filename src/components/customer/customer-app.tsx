@@ -80,7 +80,7 @@ export function CustomerApp() {
       case "orders":
         return <CustomerOrders />;
       case "upload":
-        return <UploadFlow onBack={() => setActiveTab("home")} />;
+        return <UploadFlow onBack={() => setActiveTab("home")} onNavigateToOrders={() => setActiveTab("orders")} />;
       case "profile":
         return <CustomerProfile />;
     }

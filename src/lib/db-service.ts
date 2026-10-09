@@ -282,19 +282,38 @@ export async function updateShopStatusInDB(
 
 // ── ORDER OPERATIONS ──
 
+export function sanitizeForFirestore<T>(data: T): T {
+  if (data === null || data === undefined) return null as unknown as T;
+  if (Array.isArray(data)) {
+    return data.map(sanitizeForFirestore) as unknown as T;
+  }
+  if (typeof data === "object" && !(data instanceof Date)) {
+    const clean: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(data as Record<string, unknown>)) {
+      if (val !== undefined) {
+        clean[key] = sanitizeForFirestore(val);
+      }
+    }
+    return clean as T;
+  }
+  return data;
+}
+
 export async function saveOrderToDB(
   order: PrintOrder,
   items: OrderItem[]
 ): Promise<{ order: PrintOrder; items: OrderItem[] }> {
   try {
+    const cleanOrder = sanitizeForFirestore(order);
     const orderRef = doc(db, ORDERS_COL, order.id);
-    await setDoc(orderRef, order, { merge: true });
+    await setDoc(orderRef, cleanOrder, { merge: true });
 
     // Save items
     const savedItems: OrderItem[] = [];
     for (const item of items) {
+      const cleanItem = sanitizeForFirestore(item);
       const itemRef = doc(db, ORDER_ITEMS_COL, item.id);
-      await setDoc(itemRef, item, { merge: true });
+      await setDoc(itemRef, cleanItem, { merge: true });
       savedItems.push(item);
     }
 

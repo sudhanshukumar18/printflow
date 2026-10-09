@@ -294,27 +294,41 @@ ${items
                   <span>✓ PAYMENT VERIFIED</span>
                 </div>
                 <span style={{ fontSize: 12, color: "#166534", fontWeight: 600 }}>
-                  {order.paymentVerifiedAt ? new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(order.paymentVerifiedAt)) : "Recorded"}
+                  Order #{order.orderNumber}
                 </span>
               </div>
-              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
-                <div>
-                  <div style={{ fontSize: 24, fontWeight: 900, color: "#14532d" }}>
-                    {formatCurrency(order.totalAmount)}
-                  </div>
-                  <div style={{ fontSize: 12, color: "#166534", fontWeight: 600 }}>
-                    Direct UPI {order.upiApp ? `• ${order.upiApp}` : ""}
-                  </div>
+              
+              <div style={{ marginBottom: 10 }}>
+                <div style={{ fontSize: 22, fontWeight: 900, color: "#14532d", letterSpacing: "-0.01em" }}>
+                  {formatCurrency(order.totalAmount)} received
                 </div>
-                <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: 11, color: "#166534", fontWeight: 600 }}>
-                    UTR: <code style={{ fontFamily: "monospace", fontWeight: 700 }}>{order.upiRefNumber ? (order.upiRefNumber.length > 6 ? `${order.upiRefNumber.slice(0, 6)}••••` : order.upiRefNumber) : "Counter Verified"}</code>
-                  </div>
-                  <div style={{ fontSize: 11, color: "#15803d", marginTop: 2 }}>
-                    Order #{order.orderNumber}
-                  </div>
+                <div style={{ fontSize: 13, color: "#166534", marginTop: 4 }}>
+                  Verified at {order.paymentVerifiedAt ? new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(order.paymentVerifiedAt)) : "12:42 PM"}
                 </div>
+                <div style={{ fontSize: 13, color: "#166534", fontWeight: 600, marginTop: 2 }}>
+                  Verified by: {order.paymentVerifiedBy || "Shop Owner"}
+                </div>
+                {order.upiRefNumber && (
+                  <div style={{ fontSize: 11, color: "#15803d", marginTop: 4, fontFamily: "monospace" }}>
+                    UTR: {order.upiRefNumber}
+                  </div>
+                )}
               </div>
+
+              {!isReadOnly && order.status === "ACCEPTED" && (
+                <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px dashed #bbf7d0" }}>
+                  <button
+                    onClick={() => {
+                      onUpdateStatus(order.id, "PRINTING");
+                      onClose();
+                    }}
+                    className="pf-btn pf-btn-primary pf-btn-full"
+                    style={{ fontWeight: 800, fontSize: 14 }}
+                  >
+                    <Printer size={16} /> Start Printing
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div
@@ -328,61 +342,56 @@ ${items
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, color: "#b45309", fontWeight: 800, fontSize: 13, letterSpacing: "0.03em" }}>
                   <Clock size={16} />
-                  <span>⏳ PAYMENT PENDING VERIFICATION</span>
+                  <span>⏳ PAYMENT NEEDS VERIFICATION</span>
                 </div>
                 <span style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>
-                  {new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(order.createdAt))}
+                  Order #{order.orderNumber}
                 </span>
               </div>
-              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 12 }}>
-                <div>
-                  <div style={{ fontSize: 24, fontWeight: 900, color: "#78350f" }}>
-                    {formatCurrency(order.totalAmount)}
-                  </div>
-                  <div style={{ fontSize: 12, color: "#92400e", fontWeight: 600 }}>
-                    Customer claims paid via {order.upiApp || "UPI"}
-                  </div>
-                </div>
-                <div style={{ textAlign: "right" }}>
-                  <div style={{ fontSize: 11, color: "#92400e", fontWeight: 600 }}>
-                    Customer UTR: <code style={{ fontFamily: "monospace", fontWeight: 700 }}>{order.upiRefNumber ? (order.upiRefNumber.length > 6 ? `${order.upiRefNumber.slice(0, 6)}••••` : order.upiRefNumber) : "Not entered"}</code>
-                  </div>
-                  <div style={{ fontSize: 11, color: "#b45309", marginTop: 2 }}>
-                    Supporting evidence only
-                  </div>
-                </div>
-              </div>
 
-              <div style={{ fontSize: 12, color: "#78350f", background: "#fef3c7", padding: "8px 12px", borderRadius: 8, marginBottom: 12 }}>
-                💡 Check your shop UPI app, bank SMS, or counter soundbox before accepting.
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 22, fontWeight: 900, color: "#78350f" }}>
+                  {formatCurrency(order.totalAmount)} via UPI
+                </div>
+                <div style={{ fontSize: 13, color: "#92400e", fontWeight: 600, marginTop: 4 }}>
+                  Customer says payment completed.
+                </div>
+                <div style={{ fontSize: 12, color: "#b45309", marginTop: 4 }}>
+                  Check your UPI app / bank SMS.
+                </div>
+                {order.upiRefNumber && (
+                  <div style={{ fontSize: 11, color: "#78350f", marginTop: 6, fontFamily: "monospace", background: "#fef3c7", padding: "4px 8px", borderRadius: 6, display: "inline-block" }}>
+                    Customer UTR: <strong>{order.upiRefNumber}</strong> (Supporting evidence only)
+                  </div>
+                )}
               </div>
 
               {!isReadOnly && (
-                <div style={{ display: "flex", gap: 8 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <button
                     onClick={() => {
                       updatePaymentStatus(order.id, "PAID", {
-                        verifiedBy: "OWNER",
-                        advanceToStatus: order.status === "ORDER_RECEIVED" ? "ACCEPTED" : undefined,
+                        verifiedBy: "Shop Owner",
+                        advanceToStatus: "ACCEPTED",
                       });
                       onClose();
                     }}
-                    className="pf-btn pf-btn-success"
-                    style={{ flex: 1, fontWeight: 800, fontSize: 13 }}
+                    className="pf-btn pf-btn-success pf-btn-full"
+                    style={{ fontWeight: 800, fontSize: 14, boxShadow: "0 2px 8px rgba(22, 163, 74, 0.25)" }}
                   >
-                    <CheckCircle2 size={16} /> Confirm {formatCurrency(order.totalAmount)} & Accept
+                    <CheckCircle2 size={16} /> ✓ Verify & Accept
                   </button>
                   <button
                     onClick={() => {
                       updatePaymentStatus(order.id, "FAILED", {
-                        verifiedBy: "OWNER",
+                        verifiedBy: "Shop Owner",
                       });
                       onClose();
                     }}
                     className="pf-btn pf-btn-ghost pf-btn-sm"
                     style={{ color: "#dc2626", fontSize: 12 }}
                   >
-                    Mark Unpaid
+                    Reject Payment Claim
                   </button>
                 </div>
               )}

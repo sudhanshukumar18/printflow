@@ -1,7 +1,7 @@
 "use client";
 
-import React from "react";
-import { ArrowLeft, Check, Loader2, Circle, ShieldCheck, Clock, CheckCircle2 } from "lucide-react";
+import React, { useState } from "react";
+import { ArrowLeft, Check, Loader2, Circle, ShieldCheck, Clock, CheckCircle2, AlertCircle } from "lucide-react";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import {
@@ -19,8 +19,8 @@ interface OrderDetailViewProps {
 }
 
 const TIMELINE_STEPS: { status: OrderStatus; label: string }[] = [
-  { status: "ORDER_RECEIVED", label: "Order Received" },
-  { status: "ACCEPTED", label: "Accepted" },
+  { status: "ORDER_RECEIVED", label: "Order Submitted" },
+  { status: "ACCEPTED", label: "Order Accepted" },
   { status: "PRINTING", label: "Printing" },
   { status: "QUALITY_CHECK", label: "Quality Check" },
   { status: "READY", label: "Ready for Pickup" },
@@ -32,7 +32,9 @@ const STATUS_ORDER: OrderStatus[] = [
 ];
 
 export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
-  const { getOrderById, getOrderItems } = useOrderStore();
+  const { getOrderById, getOrderItems, updatePaymentStatus } = useOrderStore();
+  const [retryUtr, setRetryUtr] = useState("");
+  const [utrSuccess, setUtrSuccess] = useState(false);
 
   const order = getOrderById(orderId);
   const items = getOrderItems(orderId);
@@ -67,7 +69,7 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
       {/* Status Timeline */}
       <div className="pf-glass pf-animate-in" style={{ padding: 20, marginBottom: 16 }}>
         <h3 style={{ fontSize: 13, fontWeight: 600, color: "var(--pf-text-tertiary)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 16 }}>
-          Order Status
+          Order Timeline
         </h3>
 
         {isCancelled ? (
@@ -112,10 +114,29 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
                     }}>
                       {step.label}
                     </p>
+
+                    {/* Explanatory subtext for current step */}
+                    {isCurrent && step.status === "ORDER_RECEIVED" && (
+                      <div style={{ marginTop: 3 }}>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: "#b45309", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                          <Clock size={12} /> Waiting for shop confirmation
+                        </span>
+                        <p style={{ fontSize: 11, color: "var(--pf-text-tertiary)", margin: "2px 0 0 0" }}>
+                          We&apos;ll notify you when your order is accepted.
+                        </p>
+                      </div>
+                    )}
+
+                    {isCurrent && step.status === "ACCEPTED" && (
+                      <p style={{ fontSize: 12, fontWeight: 600, color: "#16a34a", margin: "2px 0 0 0" }}>
+                        ✓ Order accepted • Preparing print queue
+                      </p>
+                    )}
+
                     {isDone && (
                       <p style={{ fontSize: 11, color: "var(--pf-text-tertiary)", marginTop: 2 }}>
                         {step.status === "ORDER_RECEIVED" && order.createdAt && formatDate(order.createdAt)}
-                        {step.status === "ACCEPTED" && order.acceptedAt && formatDate(order.acceptedAt)}
+                        {step.status === "ACCEPTED" && (order.acceptedAt ? formatDate(order.acceptedAt) : "Accepted & verified")}
                         {step.status === "PRINTING" && order.printingStartedAt && formatDate(order.printingStartedAt)}
                         {step.status === "QUALITY_CHECK" && order.qualityCheckedAt && formatDate(order.qualityCheckedAt)}
                         {step.status === "READY" && order.readyAt && formatDate(order.readyAt)}
@@ -199,25 +220,83 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
                 background: "#f0fdf4",
                 border: "1.5px solid #86efac",
                 borderRadius: "12px",
-                padding: "12px 14px",
+                padding: "14px",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
-                <span style={{ color: "#15803d", fontWeight: 800, fontSize: 13, display: "flex", alignItems: "center", gap: 5 }}>
-                  <CheckCircle2 size={15} /> Paid via UPI
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                <span style={{ color: "#15803d", fontWeight: 800, fontSize: 13, display: "flex", alignItems: "center", gap: 6 }}>
+                  <CheckCircle2 size={16} /> ✓ PAYMENT VERIFIED
                 </span>
-                <span style={{ fontSize: 11, color: "#166534" }}>
+                <span style={{ fontSize: 11, color: "#166534", fontWeight: 600 }}>
                   {order.paymentVerifiedAt ? new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(order.paymentVerifiedAt)) : "Verified"}
                 </span>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#166534" }}>
-                <span>Method: {order.upiApp || "Direct UPI"}</span>
-                {order.upiRefNumber && (
-                  <span>
-                    UTR: <code>{order.upiRefNumber.length > 6 ? `${order.upiRefNumber.slice(0, 6)}••••` : order.upiRefNumber}</code>
-                  </span>
-                )}
+              <div style={{ fontSize: 16, fontWeight: 800, color: "#14532d", marginBottom: 4 }}>
+                {formatCurrency(order.totalAmount)} received
               </div>
+              <div style={{ fontSize: 12, color: "#166534" }}>
+                Verified by: {order.paymentVerifiedBy || "Shop Owner"} {order.upiApp ? `• ${order.upiApp}` : ""}
+              </div>
+              {order.upiRefNumber && (
+                <div style={{ fontSize: 11, color: "#15803d", marginTop: 4, fontFamily: "monospace" }}>
+                  UTR: {order.upiRefNumber.length > 6 ? `${order.upiRefNumber.slice(0, 6)}••••` : order.upiRefNumber}
+                </div>
+              )}
+            </div>
+          ) : order.paymentStatus === "FAILED" ? (
+            <div
+              style={{
+                background: "#fef2f2",
+                border: "1.5px solid #fca5a5",
+                borderRadius: "12px",
+                padding: "14px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                <span style={{ color: "#dc2626", fontWeight: 800, fontSize: 13, display: "flex", alignItems: "center", gap: 6 }}>
+                  <AlertCircle size={16} /> Payment Not Verified by Shop
+                </span>
+                <span style={{ fontSize: 11, color: "#991b1b", fontWeight: 700 }}>Action Required</span>
+              </div>
+
+              <p style={{ fontSize: 12, color: "#991b1b", margin: "0 0 10px 0", lineHeight: 1.4 }}>
+                The shopkeeper could not confirm receipt of {formatCurrency(order.totalAmount)}. If money was debited from your bank, enter your 12-digit UTR reference below so the counter can re-check.
+              </p>
+
+              {utrSuccess ? (
+                <div style={{ background: "#ecfdf5", border: "1px solid #a7f3d0", padding: "8px 12px", borderRadius: 8, color: "#065f46", fontSize: 12, fontWeight: 700 }}>
+                  ✓ Reference submitted! The shop has been notified to re-verify.
+                </div>
+              ) : (
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={12}
+                    value={retryUtr}
+                    onChange={(e) => setRetryUtr(e.target.value.replace(/[^0-9]/g, "").slice(0, 12))}
+                    placeholder="Enter 12-digit UTR"
+                    className="pf-input"
+                    style={{ flex: 1, fontFamily: "monospace", fontSize: 13 }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (retryUtr.trim().length >= 6) {
+                        updatePaymentStatus(order.id, "PENDING", {
+                          upiRefNumber: retryUtr.trim(),
+                        });
+                        setUtrSuccess(true);
+                      }
+                    }}
+                    disabled={retryUtr.trim().length < 6}
+                    className="pf-btn pf-btn-primary pf-btn-sm"
+                    style={{ fontWeight: 700, whiteSpace: "nowrap" }}
+                  >
+                    Submit Reference
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div
@@ -228,17 +307,29 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
                 padding: "14px",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 6, color: "#b45309", fontWeight: 800, fontSize: 13, marginBottom: 4 }}>
-                <Clock size={15} />
-                <span>PAYMENT PENDING</span>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, color: "#16a34a", fontWeight: 700, fontSize: 13 }}>
+                  <Check size={15} strokeWidth={2.5} />
+                  <span>Payment submitted</span>
+                </div>
+                <span style={{ fontSize: 11, color: "#b45309", fontWeight: 700, display: "flex", alignItems: "center", gap: 4 }}>
+                  <Clock size={12} /> Verification pending
+                </span>
               </div>
-              <p style={{ fontSize: 13, color: "#78350f", margin: "0 0 8px 0" }}>
-                Your order has been received. We&apos;re checking your payment with the print counter...
+
+              <div style={{ fontSize: 15, fontWeight: 800, color: "#78350f", marginBottom: 6 }}>
+                {formatCurrency(order.totalAmount)}
+              </div>
+
+              <p style={{ fontSize: 12, color: "#78350f", margin: "0 0 6px 0", lineHeight: 1.4 }}>
+                ⏳ Waiting for shop confirmation. We&apos;ll notify you when your order is accepted.
               </p>
-              <div style={{ fontSize: 12, fontWeight: 700, color: "#92400e", background: "#fef3c7", padding: "6px 10px", borderRadius: 8, display: "flex", alignItems: "center", gap: 6 }}>
-                <ShieldCheck size={14} color="#b45309" />
-                <span>⚠️ Don&apos;t pay again unless we ask you to.</span>
-              </div>
+
+              {order.upiRefNumber && (
+                <div style={{ fontSize: 11, color: "#92400e", fontFamily: "monospace", marginTop: 4 }}>
+                  UTR: {order.upiRefNumber}
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -19,7 +19,7 @@ interface OwnerQueueProps {
 }
 
 export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
-  const { orders, getOrderItems, updateOrderStatus } = useOrderStore();
+  const { orders, getOrderItems, updateOrderStatus, updatePaymentStatus } = useOrderStore();
   const { isReadOnly, checkCanMutate } = useSubscription();
   const [activeTab, setActiveTab] = useState<QueueTab>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
@@ -63,6 +63,13 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
 
   const handleQuickAdvance = (order: PrintOrder) => {
     if (!checkCanMutate("Advancing order status")) return;
+    if (order.status === "ORDER_RECEIVED") {
+      updatePaymentStatus(order.id, "PAID", {
+        verifiedBy: "Shop Owner",
+        advanceToStatus: "ACCEPTED",
+      });
+      return;
+    }
     const transitions = ORDER_STATUS_TRANSITIONS[order.status];
     if (transitions && transitions.length > 0) {
       // Pick first non-cancelled status
@@ -76,7 +83,7 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
   const getQuickActionLabel = (status: OrderStatus) => {
     switch (status) {
       case "ORDER_RECEIVED":
-        return { label: "Accept Order", icon: CheckCircle2, variant: "pf-btn-primary" };
+        return { label: "Verify & Accept", icon: CheckCircle2, variant: "pf-btn-success" };
       case "ACCEPTED":
         return { label: "Start Printing", icon: Printer, variant: "pf-btn-primary" };
       case "PRINTING":
@@ -165,7 +172,7 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
           className={`pf-tab ${activeTab === "ORDER_RECEIVED" ? "pf-tab-active" : ""}`}
           onClick={() => setActiveTab("ORDER_RECEIVED")}
         >
-          New ({counts.ORDER_RECEIVED})
+          Waiting for Shop ({counts.ORDER_RECEIVED})
         </button>
         <button
           className={`pf-tab ${activeTab === "ACCEPTED" ? "pf-tab-active" : ""}`}

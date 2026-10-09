@@ -23,11 +23,11 @@ import {
   Lock,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
-import { playPrintFlowPaymentChime } from "@/lib/sound-service";
 
 interface UpiCheckoutModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onViewOrder?: () => void;
   orderNumber: string;
   amount: number;
   shopName: string;
@@ -38,11 +38,12 @@ interface UpiCheckoutModalProps {
   }) => void;
 }
 
-type CheckoutStep = "CHOOSING" | "INITIATED" | "PROTECTION";
+type CheckoutStep = "CHOOSING" | "INITIATED" | "WAITING_FOR_SHOP";
 
 export function UpiCheckoutModal({
   isOpen,
   onClose,
+  onViewOrder,
   orderNumber,
   amount,
   shopName,
@@ -75,7 +76,7 @@ export function UpiCheckoutModal({
 
   // Countdown Timer for QR Expiry
   useEffect(() => {
-    if (!isOpen || step === "PROTECTION") return;
+    if (!isOpen || step === "WAITING_FOR_SHOP") return;
     const timer = setInterval(() => {
       setSecondsRemaining((prev) => {
         if (prev <= 1) {
@@ -116,24 +117,22 @@ export function UpiCheckoutModal({
     setStep("INITIATED");
   };
 
-  const handleConfirmPaid = () => {
-    if (utrNumber.trim() && utrNumber.trim().length < 6) {
+  const handleConfirmPaid = (explicitUtr?: string) => {
+    const refToUse = explicitUtr !== undefined ? explicitUtr : utrNumber.trim();
+    if (refToUse && refToUse.length < 6) {
       setUtrError("Please enter a valid UPI reference number (or leave blank).");
       return;
     }
     setUtrError("");
 
-    // Play pleasant PrintFlow audio chime
-    playPrintFlowPaymentChime();
-
-    // Notify parent to create order with PENDING status & UPI details
+    // Notify parent to create order with ORDER_RECEIVED status & UPI details
     onPaymentConfirmed({
-      upiRefNumber: utrNumber.trim() || undefined,
+      upiRefNumber: refToUse || undefined,
       upiApp: selectedApp,
     });
 
-    // Move to Payment Protection state
-    setStep("PROTECTION");
+    // Move to Waiting for Shop state
+    setStep("WAITING_FOR_SHOP");
   };
 
   const handleResetQr = () => {
@@ -214,7 +213,7 @@ export function UpiCheckoutModal({
             </div>
           </div>
 
-          {step !== "PROTECTION" && (
+          {step !== "WAITING_FOR_SHOP" && (
             <button
               onClick={onClose}
               style={{
@@ -236,14 +235,15 @@ export function UpiCheckoutModal({
         </div>
 
         {/* Amount & Shop Context Card */}
-        <div
-          style={{
-            background: "linear-gradient(180deg, #f8fafc 0%, #ffffff 100%)",
-            padding: "20px",
-            textAlign: "center",
-            borderBottom: "1px dashed #e2e8f0",
-          }}
-        >
+        {step !== "WAITING_FOR_SHOP" && (
+          <div
+            style={{
+              background: "linear-gradient(180deg, #f8fafc 0%, #ffffff 100%)",
+              padding: "20px",
+              textAlign: "center",
+              borderBottom: "1px dashed #e2e8f0",
+            }}
+          >
           <div
             style={{
               fontSize: 12,
@@ -311,6 +311,7 @@ export function UpiCheckoutModal({
             </button>
           </div>
         </div>
+      )}
 
         {/* STEP 1: CHOOSE HOW TO PAY */}
         {step === "CHOOSING" && (
@@ -757,7 +758,7 @@ export function UpiCheckoutModal({
               {/* Primary Action Button */}
               <button
                 type="button"
-                onClick={handleConfirmPaid}
+                onClick={() => handleConfirmPaid()}
                 className="pf-btn pf-btn-primary pf-btn-full pf-btn-lg"
                 style={{
                   fontSize: 15,
@@ -774,8 +775,9 @@ export function UpiCheckoutModal({
               style={{
                 border: "1px solid #e2e8f0",
                 borderRadius: "12px",
-                padding: "12px 14px",
+                overflow: "hidden",
                 marginBottom: 16,
+                background: "#ffffff",
               }}
             >
               <button
@@ -786,63 +788,87 @@ export function UpiCheckoutModal({
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  background: "transparent",
+                  background: "#f8fafc",
                   border: "none",
                   cursor: "pointer",
-                  padding: 0,
+                  padding: "12px 14px",
                   color: "#475569",
-                  fontSize: 12,
+                  fontSize: 13,
                   fontWeight: 600,
                   textAlign: "left",
                 }}
               >
-                <span>Having trouble? Enter UPI reference number</span>
-                {showUtrField ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span>{showUtrField ? "▾" : "▸"}</span>
+                  <span>Having trouble with payment?</span>
+                </span>
+                {showUtrField ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
               </button>
 
               {showUtrField && (
-                <div style={{ marginTop: 12 }}>
+                <div style={{ padding: "14px", borderTop: "1px solid #f1f5f9" }}>
                   <label
                     style={{
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: 700,
-                      color: "#64748b",
+                      color: "#334155",
                       display: "block",
-                      marginBottom: 4,
+                      marginBottom: 6,
                     }}
                   >
-                    12-Digit UTR / UPI Ref (Optional)
+                    Enter UPI reference number
                   </label>
                   <input
                     type="text"
+                    inputMode="numeric"
+                    maxLength={12}
                     value={utrNumber}
                     onChange={(e) => {
                       setUtrNumber(e.target.value.replace(/[^0-9]/g, "").slice(0, 12));
                       setUtrError("");
                     }}
-                    placeholder="e.g. 429188123456"
+                    placeholder="12-digit UTR"
                     className="pf-input"
                     style={{
                       fontFamily: "monospace",
                       fontSize: 14,
-                      letterSpacing: "0.05em",
+                      letterSpacing: "0.08em",
+                      marginBottom: 6,
                     }}
                   />
                   {utrError && (
-                    <p style={{ fontSize: 11, color: "#dc2626", marginTop: 4 }}>
+                    <p style={{ fontSize: 11, color: "#dc2626", margin: "0 0 6px 0" }}>
                       {utrError}
                     </p>
                   )}
                   <p
                     style={{
                       fontSize: 11,
-                      color: "#94a3b8",
-                      marginTop: 4,
+                      color: "#64748b",
+                      margin: "0 0 10px 0",
                       lineHeight: 1.4,
                     }}
                   >
-                    Found on your Google Pay / PhonePe transaction confirmation slip.
+                    You can find this in your UPI app&apos;s payment details.
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!utrNumber.trim()) {
+                        setUtrError("Please enter your 12-digit UTR number.");
+                        return;
+                      }
+                      if (utrNumber.trim().length < 6) {
+                        setUtrError("Please enter a valid UPI reference number.");
+                        return;
+                      }
+                      handleConfirmPaid(utrNumber.trim());
+                    }}
+                    className="pf-btn pf-btn-secondary pf-btn-sm pf-btn-full"
+                    style={{ fontWeight: 700 }}
+                  >
+                    Submit reference
+                  </button>
                 </div>
               )}
             </div>
@@ -868,110 +894,223 @@ export function UpiCheckoutModal({
           </div>
         )}
 
-        {/* STEP 3: PAYMENT PROTECTION SCREEN */}
-        {step === "PROTECTION" && (
-          <div style={{ padding: "28px 20px", textAlign: "center" }} className="pf-animate-in">
+        {/* STEP 3: WAITING FOR SHOP SCREEN */}
+        {step === "WAITING_FOR_SHOP" && (
+          <div style={{ padding: "32px 24px 28px", textAlign: "center" }} className="pf-animate-in">
+            {/* Top Hourglass Icon */}
             <div
               style={{
-                width: 64,
-                height: 64,
+                width: 68,
+                height: 68,
                 borderRadius: "50%",
-                background: "linear-gradient(135deg, #f59e0b, #d97706)",
+                background: "linear-gradient(135deg, #fef3c7, #fde68a)",
+                border: "2px solid #fcd34d",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
                 margin: "0 auto 16px",
-                boxShadow: "0 8px 20px rgba(245, 158, 11, 0.3)",
+                fontSize: 30,
+                boxShadow: "0 6px 20px rgba(245, 158, 11, 0.15)",
               }}
             >
-              <Clock size={32} color="white" />
+              <Clock size={32} color="#b45309" style={{ animation: "pulse 2s infinite" }} />
             </div>
 
-            <div
+            {/* Title & Order Number */}
+            <h2
               style={{
-                display: "inline-block",
-                padding: "4px 12px",
-                background: "#fef3c7",
-                borderRadius: 100,
-                color: "#92400e",
-                fontWeight: 800,
-                fontSize: 12,
-                textTransform: "uppercase",
-                letterSpacing: "0.05em",
-                marginBottom: 8,
+                fontSize: 22,
+                fontWeight: 900,
+                color: "#0f172a",
+                letterSpacing: "-0.02em",
+                margin: "0 0 6px 0",
               }}
             >
-              PAYMENT PENDING
-            </div>
-
-            <h2 style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", marginBottom: 6 }}>
-              Order Placed! Checking Payment...
+              Order submitted
             </h2>
 
             <div
               style={{
                 display: "inline-block",
                 padding: "3px 12px",
-                background: "rgba(59, 130, 246, 0.1)",
+                background: "#f1f5f9",
                 borderRadius: 100,
-                color: "var(--pf-blue-600)",
-                fontWeight: 700,
                 fontSize: 13,
-                marginBottom: 12,
+                fontWeight: 800,
+                color: "#475569",
+                marginBottom: 10,
+                letterSpacing: "0.02em",
               }}
             >
-              Order #{orderNumber} • {formatCurrency(amount)}
+              #{orderNumber}
             </div>
 
-            <p style={{ fontSize: 14, color: "#475569", lineHeight: 1.5, marginBottom: 16 }}>
-              Your print job has been sent to <strong>{effectiveShopName}</strong>. The shopkeeper will verify your UPI payment and send your prints to the printer queue.
+            <p
+              style={{
+                fontSize: 14,
+                color: "#475569",
+                lineHeight: 1.5,
+                margin: "0 0 20px 0",
+              }}
+            >
+              Your order has been sent to<br />
+              <strong style={{ color: "#0f172a" }}>{effectiveShopName}</strong>.
             </p>
 
-            {/* Payment Protection Box */}
-            <div
-              style={{
-                background: "#fffbeb",
-                border: "1.5px solid #fde68a",
-                borderRadius: "14px",
-                padding: "16px",
-                textAlign: "left",
-                marginBottom: 20,
-              }}
-            >
+            {/* Divider */}
+            <div style={{ height: 1, background: "#e2e8f0", margin: "18px 0" }} />
+
+            {/* PAYMENT Section */}
+            <div style={{ textAlign: "left", marginBottom: 18 }}>
               <div
                 style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  marginBottom: 6,
-                  color: "#92400e",
+                  fontSize: 11,
                   fontWeight: 800,
-                  fontSize: 13,
+                  color: "#94a3b8",
+                  letterSpacing: "0.08em",
+                  textTransform: "uppercase",
+                  marginBottom: 10,
                 }}
               >
-                <ShieldCheck size={18} color="#b45309" />
-                <span>Payment Protection</span>
+                PAYMENT
               </div>
-              <p
+
+              <div
                 style={{
-                  fontSize: 13,
-                  fontWeight: 700,
-                  color: "#b45309",
-                  margin: "0 0 4px 0",
+                  background: "#f8fafc",
+                  borderRadius: "14px",
+                  padding: "14px 16px",
+                  border: "1px solid #e2e8f0",
                 }}
               >
-                ⚠️ Don&apos;t pay again unless we ask you to.
-              </p>
-              <p style={{ fontSize: 12, color: "#78350f", margin: 0, lineHeight: 1.4 }}>
-                Your order is safely in our counter queue. Once verified, your status will update automatically.
-              </p>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: utrNumber.trim() ? 8 : 0 }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 13,
+                        fontWeight: 700,
+                        color: "#16a34a",
+                      }}
+                    >
+                      <Check size={15} strokeWidth={2.5} />
+                      <span>Payment submitted</span>
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: "#b45309",
+                      }}
+                    >
+                      <Clock size={13} />
+                      <span>Verification pending</span>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      fontSize: 22,
+                      fontWeight: 900,
+                      color: "#0f172a",
+                      letterSpacing: "-0.02em",
+                    }}
+                  >
+                    {formatCurrency(amount)}
+                  </div>
+                </div>
+
+                {utrNumber.trim() && (
+                  <div
+                    style={{
+                      fontSize: 11,
+                      color: "#64748b",
+                      paddingTop: 6,
+                      borderTop: "1px dashed #e2e8f0",
+                    }}
+                  >
+                    UTR Reference: <code style={{ fontFamily: "monospace", fontWeight: 700 }}>{utrNumber}</code>
+                  </div>
+                )}
+              </div>
             </div>
 
+            {/* Divider */}
+            <div style={{ height: 1, background: "#e2e8f0", margin: "18px 0" }} />
+
+            {/* ORDER Section */}
+            <div style={{ textAlign: "left", marginBottom: 24 }}>
+              <div
+                style={{
+                  fontSize: 11,
+                  fontWeight: 800,
+                  color: "#94a3b8",
+                  letterSpacing: "0.08em",
+                  textTransform: "uppercase",
+                  marginBottom: 10,
+                }}
+              >
+                ORDER
+              </div>
+
+              <div
+                style={{
+                  background: "#fffbeb",
+                  borderRadius: "14px",
+                  padding: "14px 16px",
+                  border: "1px solid #fde68a",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 13,
+                    fontWeight: 700,
+                    color: "#92400e",
+                    marginBottom: 4,
+                  }}
+                >
+                  <Clock size={15} />
+                  <span>Waiting for shop confirmation</span>
+                </div>
+                <p
+                  style={{
+                    fontSize: 12,
+                    color: "#78350f",
+                    margin: 0,
+                    lineHeight: 1.4,
+                  }}
+                >
+                  We&apos;ll notify you when your order is accepted.
+                </p>
+              </div>
+            </div>
+
+            {/* View Order Button */}
             <button
+              type="button"
               className="pf-btn pf-btn-primary pf-btn-full pf-btn-lg"
-              onClick={onClose}
+              style={{
+                fontSize: 15,
+                fontWeight: 800,
+                boxShadow: "0 4px 14px rgba(37, 99, 235, 0.25)",
+              }}
+              onClick={() => {
+                if (onViewOrder) {
+                  onViewOrder();
+                } else {
+                  onClose();
+                }
+              }}
             >
-              <CheckCircle2 size={18} /> Done • View in My Orders
+              View Order
             </button>
           </div>
         )}
