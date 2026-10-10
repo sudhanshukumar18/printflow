@@ -9,13 +9,13 @@ import {
   Trash2, ExternalLink, RefreshCw, Clock, Store, Phone,
   Mail, Check, X, ChevronRight, ArrowLeft, Bell, Sparkles,
   Send, Smartphone, IndianRupee, Layers, UserCheck, ShieldAlert,
-  HardDrive, Database, Zap, Unlock, Crown
+  HardDrive, Database, Zap, Unlock, Crown, Copy, Filter, FileText, CheckCircle
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { CloudStorageManager } from "./cloud-storage-manager";
 import { PlatformSettingsManager } from "./platform-settings-manager";
-import type { User, UserRole, PrintCenter, SubscriptionPlan, SubscriptionStatus } from "@/lib/types";
+import type { User, UserRole, PrintCenter, SubscriptionPlan, SubscriptionStatus, SubscriptionPayment } from "@/lib/types";
 import {
   getAllShops, saveShop, deleteShop, toggleShopStatus,
   getAllUsers, saveUser, deleteUser, updateUserRole,
@@ -25,13 +25,15 @@ import {
   getAllUsersFromDB, saveUserToDB, deleteUserFromDB, updateUserRoleInDB,
   getAllShopsFromDB, saveShopToDB, deleteShopFromDB, updateShopStatusInDB,
   getAllSubscriptionPlansFromDB, saveSubscriptionPlanToDB, deleteSubscriptionPlanFromDB,
-  updateUserSubscriptionInDB, updateShopSubscriptionInDB, purgeLegacyDemoData
+  updateUserSubscriptionInDB, updateShopSubscriptionInDB, purgeLegacyDemoData,
+  saveSubscriptionPaymentToDB, getSubscriptionPaymentsFromDB
 } from "@/lib/db-service";
 import {
   getSubscriptionPlans, saveSubscriptionPlan, deleteSubscriptionPlan,
   getDefaultPlan, calculateTrialExpiry, evaluateSubscriptionStatus,
   formatExpiryDisplay, getDaysRemaining, isExpiringSoon,
-  DEFAULT_SUBSCRIPTION_PLANS, DEFAULT_TRIAL_DAYS
+  DEFAULT_SUBSCRIPTION_PLANS, DEFAULT_TRIAL_DAYS,
+  getSubscriptionPayments, saveSubscriptionPayment
 } from "@/lib/subscription";
 import { formatCurrency, formatRelativeTime } from "@/lib/utils";
 
@@ -75,6 +77,12 @@ export function AdminPanel() {
   // Search & Filter States
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<FilterStatus>("ALL");
+
+  // Subscription Payments Ledger State
+  const [subPaymentsList, setSubPaymentsList] = useState<SubscriptionPayment[]>(() => getSubscriptionPayments());
+  const [paymentSearchQuery, setPaymentSearchQuery] = useState("");
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState<"ALL" | "UPI" | "CASH">("ALL");
+  const [paymentCycleFilter, setPaymentCycleFilter] = useState<"ALL" | "MONTHLY" | "YEARLY">("ALL");
 
   // Modals & Active Selections
   const [selectedUserForDetails, setSelectedUserForDetails] = useState<User | null>(null);
@@ -130,19 +138,22 @@ export function AdminPanel() {
   const reloadData = async () => {
     purgeLegacyDemoData();
     try {
-      const [dbUsers, dbShops, dbPlans] = await Promise.all([
+      const [dbUsers, dbShops, dbPlans, dbPayments] = await Promise.all([
         getAllUsersFromDB(),
         getAllShopsFromDB(),
         getAllSubscriptionPlansFromDB(),
+        getSubscriptionPaymentsFromDB(),
       ]);
 
       setUsersList(dbUsers.length > 0 ? dbUsers : getAllUsers());
       setShopsList(dbShops.length > 0 ? dbShops : getAllShops());
       setPlansList(dbPlans.length > 0 ? dbPlans : getSubscriptionPlans());
+      setSubPaymentsList(dbPayments.length > 0 ? dbPayments : getSubscriptionPayments());
     } catch {
       setUsersList(getAllUsers());
       setShopsList(getAllShops());
       setPlansList(getSubscriptionPlans());
+      setSubPaymentsList(getSubscriptionPayments());
     }
   };
 
@@ -151,14 +162,19 @@ export function AdminPanel() {
     const handleUsersUpdate = () => reloadData();
     const handleShopsUpdate = () => reloadData();
     const handlePlansUpdate = () => reloadData();
+    const handleSubPaymentsUpdate = () => {
+      setSubPaymentsList(getSubscriptionPayments());
+    };
 
     window.addEventListener("printflow:users-updated", handleUsersUpdate);
     window.addEventListener("printflow:shops-updated", handleShopsUpdate);
     window.addEventListener("printflow:plans-updated", handlePlansUpdate);
+    window.addEventListener("printflow:sub-payments-updated", handleSubPaymentsUpdate);
     return () => {
       window.removeEventListener("printflow:users-updated", handleUsersUpdate);
       window.removeEventListener("printflow:shops-updated", handleShopsUpdate);
       window.removeEventListener("printflow:plans-updated", handlePlansUpdate);
+      window.removeEventListener("printflow:sub-payments-updated", handleSubPaymentsUpdate);
     };
   }, []);
 
@@ -915,7 +931,7 @@ export function AdminPanel() {
             { id: "storage", label: "Cloud Storage", icon: HardDrive },
             { id: "analytics", label: "Shop Analytics", icon: BarChart3 },
             { id: "expiring", label: "Expiring Soon", icon: AlertTriangle, count: topMetrics.expiringSoon },
-            { id: "payments", label: "Payments", icon: CreditCard },
+            { id: "payments", label: subPaymentsList.length > 0 ? `Payments (${subPaymentsList.length})` : "Payments", icon: CreditCard },
             { id: "broadcasts", label: "Broadcasts", icon: MessageSquare },
             { id: "promos", label: "Promo Codes", icon: Tag },
             { id: "calendar", label: "Calendar", icon: Calendar },
@@ -1927,11 +1943,613 @@ export function AdminPanel() {
           <PlatformSettingsManager showToast={setToastMessage} />
         )}
 
+        {/* ════════ TAB: PAYMENTS CONTROL & SUBSCRIPTION LEDGER ════════ */}
+        {activeTab === "payments" && (() => {
+          const filteredPayments = subPaymentsList.filter((p) => {
+            const q = paymentSearchQuery.toLowerCase().trim();
+            const matchesQuery =
+              !q ||
+              p.shopName?.toLowerCase().includes(q) ||
+              p.shopId?.toLowerCase().includes(q) ||
+              p.userEmail?.toLowerCase().includes(q) ||
+              p.userName?.toLowerCase().includes(q) ||
+              p.planName?.toLowerCase().includes(q) ||
+              p.referenceId?.toLowerCase().includes(q);
+
+            const matchesMethod =
+              paymentMethodFilter === "ALL" || p.paymentMethod === paymentMethodFilter;
+
+            const matchesCycle =
+              paymentCycleFilter === "ALL" || p.billingCycle === paymentCycleFilter;
+
+            return matchesQuery && matchesMethod && matchesCycle;
+          });
+
+          const totalRevenue = subPaymentsList.reduce((sum, p) => sum + (p.amount || 0), 0);
+          const upiPayments = subPaymentsList.filter((p) => p.paymentMethod === "UPI");
+          const upiRevenue = upiPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
+          const cashPayments = subPaymentsList.filter((p) => p.paymentMethod === "CASH");
+          const cashRevenue = cashPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
+
+          return (
+            <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+              {/* Top Banner & Header */}
+              <div
+                style={{
+                  background: "#ffffff",
+                  borderRadius: 20,
+                  border: "1px solid #e2e8f0",
+                  padding: "24px 28px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 16,
+                  boxShadow: "0 2px 10px rgba(0,0,0,0.02)",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                  <div
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: 12,
+                      background: "#0f172a",
+                      color: "#ffffff",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      boxShadow: "0 2px 6px rgba(15, 23, 42, 0.12)",
+                    }}
+                  >
+                    <CreditCard size={20} />
+                  </div>
+                  <div>
+                    <h2 style={{ fontSize: 20, fontWeight: 800, color: "#0f172a", margin: 0, letterSpacing: "-0.01em" }}>
+                      Subscription Payments Ledger
+                    </h2>
+                    <p style={{ fontSize: 13, color: "#64748b", margin: "3px 0 0" }}>
+                      Verified record of Xerox shop activations, renewals, UPI reference IDs & counter cash receipts.
+                    </p>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      reloadData();
+                      showToast("Synchronized payments from Firestore!");
+                    }}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "9px 15px",
+                      borderRadius: 10,
+                      background: "#ffffff",
+                      border: "1px solid #e2e8f0",
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: "#475569",
+                      cursor: "pointer",
+                      boxShadow: "0 1px 2px rgba(0, 0, 0, 0.03)",
+                    }}
+                  >
+                    <RefreshCw size={14} />
+                    <span>Sync</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("users")}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "9px 16px",
+                      borderRadius: 10,
+                      background: "#0f172a",
+                      border: "1px solid #0f172a",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: "#ffffff",
+                      cursor: "pointer",
+                      boxShadow: "0 2px 6px rgba(15, 23, 42, 0.15)",
+                    }}
+                  >
+                    <Plus size={15} />
+                    <span>Assign & Collect New</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 4 Metric Cards (Stripe / Linear Aesthetic) */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 16 }}>
+                {/* Total Volume */}
+                <div
+                  style={{
+                    background: "#ffffff",
+                    borderRadius: 16,
+                    border: "1px solid #e2e8f0",
+                    padding: "20px 22px",
+                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.03)",
+                  }}
+                >
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                    Total Collected
+                  </div>
+                  <div style={{ fontSize: 26, fontWeight: 800, color: "#0f172a", marginTop: 6, letterSpacing: "-0.02em" }}>
+                    ₹{totalRevenue.toLocaleString("en-IN")}
+                  </div>
+                  <div style={{ fontSize: 12, color: "#15803d", fontWeight: 600, marginTop: 6, display: "flex", alignItems: "center", gap: 5 }}>
+                    <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#22c55e" }} />
+                    <span>{subPaymentsList.length} total payments</span>
+                  </div>
+                </div>
+
+                {/* UPI Volume */}
+                <div
+                  style={{
+                    background: "#ffffff",
+                    borderRadius: 16,
+                    border: "1px solid #e2e8f0",
+                    padding: "20px 22px",
+                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.03)",
+                  }}
+                >
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                    UPI Collections
+                  </div>
+                  <div style={{ fontSize: 26, fontWeight: 800, color: "#0f172a", marginTop: 6, letterSpacing: "-0.02em" }}>
+                    ₹{upiRevenue.toLocaleString("en-IN")}
+                  </div>
+                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 500, marginTop: 6 }}>
+                    {upiPayments.length} online transfers
+                  </div>
+                </div>
+
+                {/* Cash Volume */}
+                <div
+                  style={{
+                    background: "#ffffff",
+                    borderRadius: 16,
+                    border: "1px solid #e2e8f0",
+                    padding: "20px 22px",
+                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.03)",
+                  }}
+                >
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                    Cash Collected
+                  </div>
+                  <div style={{ fontSize: 26, fontWeight: 800, color: "#0f172a", marginTop: 6, letterSpacing: "-0.02em" }}>
+                    ₹{cashRevenue.toLocaleString("en-IN")}
+                  </div>
+                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 500, marginTop: 6 }}>
+                    {cashPayments.length} counter payments
+                  </div>
+                </div>
+
+                {/* Average Ticket */}
+                <div
+                  style={{
+                    background: "#ffffff",
+                    borderRadius: 16,
+                    border: "1px solid #e2e8f0",
+                    padding: "20px 22px",
+                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.03)",
+                  }}
+                >
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                    Avg. Subscription Value
+                  </div>
+                  <div style={{ fontSize: 26, fontWeight: 800, color: "#0f172a", marginTop: 6, letterSpacing: "-0.02em" }}>
+                    ₹{subPaymentsList.length > 0 ? Math.round(totalRevenue / subPaymentsList.length).toLocaleString("en-IN") : "0"}
+                  </div>
+                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 500, marginTop: 6 }}>
+                    Per shop activation
+                  </div>
+                </div>
+              </div>
+
+              {/* Filters & Search Toolbar */}
+              <div
+                style={{
+                  background: "#ffffff",
+                  borderRadius: 18,
+                  border: "1px solid #e2e8f0",
+                  padding: "16px 20px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 14,
+                  boxShadow: "0 2px 6px rgba(0,0,0,0.02)",
+                }}
+              >
+                {/* Search Bar */}
+                <div style={{ position: "relative", minWidth: 280, flex: 1 }}>
+                  <Search
+                    size={16}
+                    style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", color: "#94a3b8" }}
+                  />
+                  <input
+                    type="text"
+                    value={paymentSearchQuery}
+                    onChange={(e) => setPaymentSearchQuery(e.target.value)}
+                    placeholder="Search by shop name, shop ID, reference ID, owner..."
+                    style={{
+                      width: "100%",
+                      padding: "10px 14px 10px 38px",
+                      borderRadius: 10,
+                      border: "1px solid #e2e8f0",
+                      background: "#f8fafc",
+                      fontSize: 13,
+                      outline: "none",
+                      color: "#0f172a",
+                    }}
+                  />
+                  {paymentSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentSearchQuery("")}
+                      style={{
+                        position: "absolute",
+                        right: 12,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        background: "none",
+                        border: "none",
+                        color: "#94a3b8",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
+                {/* Filter Pills */}
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  {/* Method Filter */}
+                  <div style={{ display: "flex", background: "#f1f5f9", padding: 3, borderRadius: 10, border: "1px solid #e2e8f0" }}>
+                    {(["ALL", "UPI", "CASH"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setPaymentMethodFilter(m)}
+                        style={{
+                          padding: "6px 12px",
+                          borderRadius: 8,
+                          border: "none",
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          background: paymentMethodFilter === m ? "#ffffff" : "transparent",
+                          color: paymentMethodFilter === m ? "#0f172a" : "#64748b",
+                          boxShadow: paymentMethodFilter === m ? "0 1px 4px rgba(0,0,0,0.06)" : "none",
+                          transition: "all 0.15s ease",
+                        }}
+                      >
+                        {m === "ALL" ? "All Methods" : m}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Cycle Filter */}
+                  <div style={{ display: "flex", background: "#f1f5f9", padding: 3, borderRadius: 10, border: "1px solid #e2e8f0" }}>
+                    {(["ALL", "MONTHLY", "YEARLY"] as const).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setPaymentCycleFilter(c)}
+                        style={{
+                          padding: "6px 12px",
+                          borderRadius: 8,
+                          border: "none",
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          background: paymentCycleFilter === c ? "#ffffff" : "transparent",
+                          color: paymentCycleFilter === c ? "#0f172a" : "#64748b",
+                          boxShadow: paymentCycleFilter === c ? "0 1px 4px rgba(0,0,0,0.06)" : "none",
+                          transition: "all 0.15s ease",
+                        }}
+                      >
+                        {c === "ALL" ? "All Cycles" : c.charAt(0) + c.slice(1).toLowerCase()}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Transactions Ledger Table */}
+              <div
+                style={{
+                  background: "#ffffff",
+                  borderRadius: 20,
+                  border: "1px solid #e2e8f0",
+                  overflow: "hidden",
+                  boxShadow: "0 2px 10px rgba(0,0,0,0.02)",
+                }}
+              >
+                {filteredPayments.length === 0 ? (
+                  <div style={{ padding: "48px 24px", textAlign: "center" }}>
+                    <div
+                      style={{
+                        width: 56,
+                        height: 56,
+                        borderRadius: "50%",
+                        background: "#f8fafc",
+                        color: "#94a3b8",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        marginBottom: 14,
+                        border: "1px solid #e2e8f0",
+                      }}
+                    >
+                      <CreditCard size={26} />
+                    </div>
+                    <h3 style={{ fontSize: 16, fontWeight: 800, color: "#0f172a", margin: "0 0 6px" }}>
+                      No payment records found
+                    </h3>
+                    <p style={{ fontSize: 13, color: "#64748b", maxWidth: 420, margin: "0 auto 18px" }}>
+                      {paymentSearchQuery || paymentMethodFilter !== "ALL" || paymentCycleFilter !== "ALL"
+                        ? "No payments match your active filters. Try clearing your search query or filter pills."
+                        : "No subscription payments have been recorded yet. Assign a plan to any shop in the Users tab to log payment details here."}
+                    </p>
+                    {(paymentSearchQuery || paymentMethodFilter !== "ALL" || paymentCycleFilter !== "ALL") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentSearchQuery("");
+                          setPaymentMethodFilter("ALL");
+                          setPaymentCycleFilter("ALL");
+                        }}
+                        style={{
+                          padding: "8px 16px",
+                          borderRadius: 8,
+                          background: "#f1f5f9",
+                          border: "1px solid #e2e8f0",
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: "#475569",
+                          cursor: "pointer",
+                        }}
+                      >
+                        Reset Filters
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ overflowX: "auto" }}>
+                    <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
+                      <thead>
+                        <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                            Date
+                          </th>
+                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                            Shop & Shop ID
+                          </th>
+                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                            Owner / User
+                          </th>
+                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                            Subscription Plan
+                          </th>
+                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                            Method & Reference
+                          </th>
+                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", textAlign: "right" }}>
+                            Amount (₹)
+                          </th>
+                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", textAlign: "center" }}>
+                            Status
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredPayments.map((p) => {
+                          const formattedDate = (() => {
+                            try {
+                              const d = new Date(p.paymentDate || p.createdAt);
+                              return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+                            } catch {
+                              return p.paymentDate || "N/A";
+                            }
+                          })();
+
+                          const displayPlanName = (() => {
+                            if (!p.planName) return "PRO";
+                            if (p.planName.toLowerCase() === "pro") return "PRO";
+                            return p.planName.split(" ").map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+                          })();
+
+                          return (
+                            <tr
+                              key={p.id}
+                              style={{
+                                borderBottom: "1px solid #f1f5f9",
+                                transition: "background 0.15s ease",
+                              }}
+                              onMouseEnter={(e) => {
+                                (e.currentTarget as HTMLElement).style.background = "#f8fafc";
+                              }}
+                              onMouseLeave={(e) => {
+                                (e.currentTarget as HTMLElement).style.background = "transparent";
+                              }}
+                            >
+                              {/* Date */}
+                              <td style={{ padding: "16px 18px", fontSize: 13, color: "#64748b", whiteSpace: "nowrap" }}>
+                                <div style={{ fontWeight: 700, color: "#0f172a" }}>{formattedDate}</div>
+                                <div style={{ fontSize: 11, color: "#94a3b8", fontFamily: "ui-monospace, monospace" }}>{p.id.slice(0, 14)}...</div>
+                              </td>
+
+                              {/* Shop Name & Shop ID */}
+                              <td style={{ padding: "16px 18px" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                  <span style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+                                    {p.shopName || "PrintFlow Shop"}
+                                  </span>
+                                  <div
+                                    style={{
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 5,
+                                      background: "#f8fafc",
+                                      border: "1px solid #e2e8f0",
+                                      padding: "2px 7px",
+                                      borderRadius: 6,
+                                    }}
+                                  >
+                                    <span style={{ fontSize: 9, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                                      Shop ID
+                                    </span>
+                                    <code
+                                      style={{
+                                        fontSize: 11,
+                                        fontWeight: 700,
+                                        color: "#0f172a",
+                                        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                      }}
+                                    >
+                                      {p.shopId}
+                                    </code>
+                                  </div>
+                                </div>
+                              </td>
+
+                              {/* Owner */}
+                              <td style={{ padding: "16px 18px" }}>
+                                <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                                  {p.userName || "Shop Owner"}
+                                </div>
+                                <div style={{ fontSize: 12, color: "#64748b" }}>
+                                  {p.userEmail}
+                                </div>
+                              </td>
+
+                              {/* Plan & Cycle */}
+                              <td style={{ padding: "16px 18px" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                  <span style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>
+                                    {displayPlanName}
+                                  </span>
+                                  <span
+                                    style={{
+                                      fontSize: 10,
+                                      fontWeight: 800,
+                                      textTransform: "uppercase",
+                                      padding: "2px 7px",
+                                      borderRadius: 5,
+                                      background: p.billingCycle === "YEARLY" ? "#eff6ff" : "#f1f5f9",
+                                      color: p.billingCycle === "YEARLY" ? "#1d4ed8" : "#475569",
+                                      border: p.billingCycle === "YEARLY" ? "1px solid #bfdbfe" : "1px solid #e2e8f0",
+                                    }}
+                                  >
+                                    {p.billingCycle}
+                                  </span>
+                                </div>
+                              </td>
+
+                              {/* Method & Ref */}
+                              <td style={{ padding: "16px 18px" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                  <span
+                                    style={{
+                                      fontSize: 11,
+                                      fontWeight: 800,
+                                      padding: "3px 8px",
+                                      borderRadius: 6,
+                                      background: p.paymentMethod === "UPI" ? "#e0e7ff" : "#fef3c7",
+                                      color: p.paymentMethod === "UPI" ? "#3730a3" : "#92400e",
+                                    }}
+                                  >
+                                    {p.paymentMethod}
+                                  </span>
+                                  {p.referenceId ? (
+                                    <span
+                                      title="Click to copy Reference ID"
+                                      onClick={() => {
+                                        navigator.clipboard?.writeText(p.referenceId || "");
+                                        showToast(`Copied Ref: ${p.referenceId}`);
+                                      }}
+                                      style={{
+                                        fontSize: 11,
+                                        fontFamily: "ui-monospace, monospace",
+                                        color: "#475569",
+                                        background: "#f8fafc",
+                                        border: "1px solid #e2e8f0",
+                                        padding: "2px 6px",
+                                        borderRadius: 6,
+                                        cursor: "pointer",
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: 4,
+                                      }}
+                                    >
+                                      <span>Ref: {p.referenceId}</span>
+                                      <Copy size={10} />
+                                    </span>
+                                  ) : (
+                                    <span style={{ fontSize: 11, color: "#94a3b8" }}>Direct entry</span>
+                                  )}
+                                </div>
+                              </td>
+
+                              {/* Amount */}
+                              <td style={{ padding: "16px 18px", textAlign: "right" }}>
+                                <div
+                                  style={{
+                                    fontSize: 15,
+                                    fontWeight: 800,
+                                    color: "#0f172a",
+                                    letterSpacing: "-0.01em",
+                                  }}
+                                >
+                                  ₹{p.amount.toLocaleString("en-IN")}
+                                </div>
+                              </td>
+
+                              {/* Status */}
+                              <td style={{ padding: "16px 18px", textAlign: "center" }}>
+                                <span
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: 5,
+                                    padding: "3px 10px",
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    background: "#f0fdf4",
+                                    color: "#15803d",
+                                    border: "1px solid #bbf7d0",
+                                  }}
+                                >
+                                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#22c55e" }} />
+                                  <span>Paid</span>
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* ════════ TAB 5: ENGAGEMENT / CALENDAR / BROADCASTS (PLACEHOLDERS) ════════ */}
-        {["engagement", "calendar", "broadcasts", "payments", "promos", "history", "support"].includes(activeTab) && (
+        {["engagement", "calendar", "broadcasts", "promos", "history", "support"].includes(activeTab) && (
           <div style={{ background: "#ffffff", borderRadius: "18px", border: "1px solid #e2e8f0", padding: "32px", textAlign: "center" }}>
             <div style={{ width: 56, height: 56, borderRadius: "16px", background: "#f0f9ff", color: "#0284c7", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 16 }}>
-              {activeTab === "calendar" ? <Calendar size={28} /> : activeTab === "broadcasts" ? <MessageSquare size={28} /> : activeTab === "payments" ? <CreditCard size={28} /> : <Settings size={28} />}
+              {activeTab === "calendar" ? <Calendar size={28} /> : activeTab === "broadcasts" ? <MessageSquare size={28} /> : <Settings size={28} />}
             </div>
             <h2 style={{ fontSize: 20, fontWeight: 900, margin: "0 0 8px 0" }}>
               {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} Control Module
@@ -2274,7 +2892,7 @@ export function AdminPanel() {
                 </div>
               </div>
 
-              {/* SECTION 3: WORKSPACE (CLINIC/PRINT SHOP) */}
+              {/* SECTION 3: WORKSPACE (PRINT SHOP) */}
               <div>
                 <div
                   style={{
@@ -2290,54 +2908,76 @@ export function AdminPanel() {
                   }}
                 >
                   <Store size={13} />
-                  <span>Clinic / Print Shop Workspace</span>
+                  <span>Print Shop Workspace</span>
                 </div>
 
                 {(() => {
                   const shop = getUserShop(selectedUserForDetails);
                   const m = getUserMetrics(selectedUserForDetails);
+                  const realShopId = shop?.id || selectedUserForDetails.printCenterId || `shop_${selectedUserForDetails.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 10)}`;
+
                   return (
                     <div
                       style={{
                         background: "#ffffff",
-                        border: "1.5px solid #f1f5f9",
-                        borderRadius: 20,
+                        border: "1px solid #e2e8f0",
+                        borderRadius: 16,
                         padding: "18px 20px",
-                        boxShadow: "0 4px 16px -2px rgba(0, 0, 0, 0.04)",
+                        boxShadow: "0 2px 8px -2px rgba(0, 0, 0, 0.04)",
                       }}
                     >
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
-                        <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#0284c7" }} />
-                        <span style={{ fontSize: 15, fontWeight: 900, color: "#0f172a" }}>
-                          {shop?.name || `${selectedUserForDetails.fullName} Clinic`}
-                        </span>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <div style={{ width: 8, height: 8, borderRadius: "50%", background: "#0f172a" }} />
+                          <span style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>
+                            {shop?.name || `${selectedUserForDetails.fullName}'s Print Hub`}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5,
+                            background: "#f8fafc",
+                            border: "1px solid #e2e8f0",
+                            padding: "2px 7px",
+                            borderRadius: 6,
+                          }}
+                        >
+                          <span style={{ fontSize: 9, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                            Shop ID
+                          </span>
+                          <code style={{ fontSize: 11, fontWeight: 700, color: "#0f172a", fontFamily: "ui-monospace, monospace" }}>
+                            {realShopId}
+                          </code>
+                        </div>
                       </div>
 
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
-                        <div style={{ background: "#f8fafc", borderRadius: 14, padding: "12px 6px", textAlign: "center" }}>
-                          <div style={{ fontSize: 22, fontWeight: 900, color: "#0284c7" }}>
+                        <div style={{ background: "#f8fafc", borderRadius: 12, padding: "12px 6px", textAlign: "center", border: "1px solid #f1f5f9" }}>
+                          <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a" }}>
                             {m.orderCount}
                           </div>
-                          <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", marginTop: 2 }}>
-                            Patients / Orders
+                          <div style={{ fontSize: 10, fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginTop: 2 }}>
+                            Total Orders
                           </div>
                         </div>
 
-                        <div style={{ background: "#f8fafc", borderRadius: 14, padding: "12px 6px", textAlign: "center" }}>
-                          <div style={{ fontSize: 22, fontWeight: 900, color: "#0284c7" }}>
+                        <div style={{ background: "#f8fafc", borderRadius: 12, padding: "12px 6px", textAlign: "center", border: "1px solid #f1f5f9" }}>
+                          <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a" }}>
                             {m.pagesCount}
                           </div>
-                          <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", marginTop: 2 }}>
-                            Appts / Prints
+                          <div style={{ fontSize: 10, fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginTop: 2 }}>
+                            Pages Printed
                           </div>
                         </div>
 
-                        <div style={{ background: "#f8fafc", borderRadius: 14, padding: "12px 6px", textAlign: "center" }}>
-                          <div style={{ fontSize: 22, fontWeight: 900, color: "#0284c7" }}>
+                        <div style={{ background: "#f8fafc", borderRadius: 12, padding: "12px 6px", textAlign: "center", border: "1px solid #f1f5f9" }}>
+                          <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a" }}>
                             {m.orderCount}
                           </div>
-                          <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", marginTop: 2 }}>
-                            Invoices / Rev ₹
+                          <div style={{ fontSize: 10, fontWeight: 700, color: "#64748b", textTransform: "uppercase", marginTop: 2 }}>
+                            Invoices
                           </div>
                         </div>
                       </div>
@@ -2716,43 +3356,80 @@ export function AdminPanel() {
 
             {/* Modal Content */}
             <div style={{ padding: "20px 24px" }}>
-              {/* User Info Banner matching Screenshot 2 */}
-              <div
-                style={{
-                  background: "#f0f9ff",
-                  borderRadius: 14,
-                  border: "1px solid #e0f2fe",
-                  padding: "12px 14px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 12,
-                  marginBottom: 18,
-                }}
-              >
-                <div
-                  style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: "50%",
-                    background: "#e0f2fe",
-                    color: "#0284c7",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    flexShrink: 0,
-                  }}
-                >
-                  <Users size={16} />
-                </div>
-                <div style={{ overflow: "hidden" }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                    {selectedUserForDetails.email || selectedUserForDetails.fullName}
+              {/* Shop & User Info Banner with Real Firebase Shop ID */}
+              {(() => {
+                const userShop = getUserShop(selectedUserForDetails) || shopsList.find((s) => s.ownerId === selectedUserForDetails.id || s.id === selectedUserForDetails.printCenterId);
+                const realShopId = userShop?.id || selectedUserForDetails.printCenterId || `shop_${selectedUserForDetails.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 10)}`;
+                const realShopName = userShop?.name || `${selectedUserForDetails.fullName}'s Print Hub`;
+
+                return (
+                  <div
+                    style={{
+                      background: "#f8fafc",
+                      borderRadius: 14,
+                      border: "1px solid #e2e8f0",
+                      padding: "14px 16px",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 14,
+                      marginBottom: 18,
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 40,
+                        height: 40,
+                        borderRadius: 10,
+                        background: "#0f172a",
+                        color: "#ffffff",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                        boxShadow: "0 2px 6px rgba(15, 23, 42, 0.12)",
+                      }}
+                    >
+                      <Store size={18} strokeWidth={2.2} />
+                    </div>
+                    <div style={{ overflow: "hidden", flex: 1 }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                        <span style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+                          {realShopName}
+                        </span>
+                        <div
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5,
+                            background: "#ffffff",
+                            border: "1px solid #cbd5e1",
+                            padding: "2px 8px",
+                            borderRadius: 6,
+                            boxShadow: "0 1px 2px rgba(0,0,0,0.03)",
+                          }}
+                        >
+                          <span style={{ fontSize: 9, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                            Shop ID
+                          </span>
+                          <code
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 800,
+                              color: "#0f172a",
+                              fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                            }}
+                          >
+                            {realShopId}
+                          </code>
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}>
+                        Owner: {selectedUserForDetails.fullName || "Owner"} ({selectedUserForDetails.email})
+                      </div>
+                    </div>
                   </div>
-                  <div style={{ fontSize: 11, color: "#64748b", marginTop: 1 }}>
-                    ID: {selectedUserForDetails.id.slice(0, 16)}...
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Select Plan Dropdown */}
               {(() => {
@@ -2760,8 +3437,22 @@ export function AdminPanel() {
                   (p) => p.price > 0 && !p.id.toLowerCase().includes("trial") && !p.name.toLowerCase().includes("trial")
                 );
                 const currentPlan = paidPlans.find((p) => p.id === assignPlanId) || paidPlans[0] || plansList[0];
-                const monthlyPrice = currentPlan ? (currentPlan.interval === "YEARLY" ? Math.round(currentPlan.price / 12) : currentPlan.price) : 299;
-                const yearlyPrice = currentPlan ? (currentPlan.interval === "YEARLY" ? currentPlan.price : currentPlan.price * 10) : 2988;
+                
+                // Match configured yearly plan if one exists in plansList
+                const configuredYearlyPlan = plansList.find(
+                  (p) => p.interval === "YEARLY" && p.price > 0 && !p.id.toLowerCase().includes("trial")
+                );
+
+                const monthlyPrice = currentPlan
+                  ? (currentPlan.interval === "YEARLY" ? Math.round(currentPlan.price / 12) : currentPlan.price)
+                  : 499;
+
+                // Full 12 months or match configured yearly plan (e.g. ₹4,999)
+                const yearlyPrice = currentPlan
+                  ? (currentPlan.interval === "YEARLY"
+                      ? currentPlan.price
+                      : (configuredYearlyPlan ? configuredYearlyPlan.price : currentPlan.price * 12))
+                  : 4999;
 
                 return (
                   <>
@@ -2776,10 +3467,9 @@ export function AdminPanel() {
                           setAssignPlanId(newId);
                           const p = paidPlans.find((x) => x.id === newId);
                           if (p) {
-                            const newAmount = assignBillingCycle === "YEARLY"
-                              ? (p.interval === "YEARLY" ? p.price : p.price * 10)
-                              : (p.interval === "YEARLY" ? Math.round(p.price / 12) : p.price);
-                            setAssignPaymentAmount(newAmount);
+                            const newYearly = p.interval === "YEARLY" ? p.price : (configuredYearlyPlan ? configuredYearlyPlan.price : p.price * 12);
+                            const newMonthly = p.interval === "YEARLY" ? Math.round(p.price / 12) : p.price;
+                            setAssignPaymentAmount(assignBillingCycle === "YEARLY" ? newYearly : newMonthly);
                           }
                         }}
                         style={{
@@ -2802,7 +3492,7 @@ export function AdminPanel() {
                       </select>
                     </div>
 
-                    {/* Billing Cycle Segmented Cards matching Screenshot 2 */}
+                    {/* Billing Cycle Segmented Cards matching Stripe/Linear Aesthetic */}
                     <div style={{ marginBottom: 18 }}>
                       <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#475569", marginBottom: 6 }}>
                         Billing Cycle
@@ -2815,11 +3505,11 @@ export function AdminPanel() {
                             setAssignPaymentAmount(monthlyPrice);
                           }}
                           style={{
-                            padding: "12px",
+                            padding: "14px 12px",
                             borderRadius: 12,
-                            border: assignBillingCycle === "MONTHLY" ? "2px solid #0284c7" : "1px solid #e2e8f0",
+                            border: assignBillingCycle === "MONTHLY" ? "2px solid #0f172a" : "1px solid #e2e8f0",
                             background: assignBillingCycle === "MONTHLY" ? "#ffffff" : "#f8fafc",
-                            boxShadow: assignBillingCycle === "MONTHLY" ? "0 2px 8px rgba(2, 132, 199, 0.12)" : "none",
+                            boxShadow: assignBillingCycle === "MONTHLY" ? "0 4px 12px rgba(15, 23, 42, 0.08)" : "none",
                             cursor: "pointer",
                             textAlign: "center",
                             transition: "all 0.15s ease",
@@ -2828,8 +3518,11 @@ export function AdminPanel() {
                           <div style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>
                             Monthly
                           </div>
-                          <div style={{ fontSize: 12, color: "#64748b", marginTop: 2, fontWeight: 600 }}>
+                          <div style={{ fontSize: 15, color: "#0f172a", marginTop: 2, fontWeight: 900 }}>
                             ₹{monthlyPrice}
+                          </div>
+                          <div style={{ fontSize: 11, color: "#64748b", marginTop: 1 }}>
+                            per month
                           </div>
                         </div>
 
@@ -2840,11 +3533,11 @@ export function AdminPanel() {
                             setAssignPaymentAmount(yearlyPrice);
                           }}
                           style={{
-                            padding: "12px",
+                            padding: "14px 12px",
                             borderRadius: 12,
-                            border: assignBillingCycle === "YEARLY" ? "2px solid #0284c7" : "1px solid #e2e8f0",
+                            border: assignBillingCycle === "YEARLY" ? "2px solid #0f172a" : "1px solid #e2e8f0",
                             background: assignBillingCycle === "YEARLY" ? "#ffffff" : "#f8fafc",
-                            boxShadow: assignBillingCycle === "YEARLY" ? "0 2px 8px rgba(2, 132, 199, 0.12)" : "none",
+                            boxShadow: assignBillingCycle === "YEARLY" ? "0 4px 12px rgba(15, 23, 42, 0.08)" : "none",
                             cursor: "pointer",
                             textAlign: "center",
                             transition: "all 0.15s ease",
@@ -2853,8 +3546,11 @@ export function AdminPanel() {
                           <div style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>
                             Yearly
                           </div>
-                          <div style={{ fontSize: 12, color: "#64748b", marginTop: 2, fontWeight: 600 }}>
+                          <div style={{ fontSize: 15, color: "#0f172a", marginTop: 2, fontWeight: 900 }}>
                             ₹{yearlyPrice}
+                          </div>
+                          <div style={{ fontSize: 11, color: "#64748b", marginTop: 1 }}>
+                            {configuredYearlyPlan && currentPlan.interval !== "YEARLY" ? `Annual Plan` : `12 Months`}
                           </div>
                         </div>
                       </div>
@@ -3030,8 +3726,36 @@ export function AdminPanel() {
                             targetIso,
                             note
                           );
+
+                          // Record payment transaction into Payments Ledger
+                          const userShop = getUserShop(selectedUserForDetails) || shopsList.find((s) => s.ownerId === selectedUserForDetails.id || s.id === selectedUserForDetails.printCenterId);
+                          const realShopId = userShop?.id || selectedUserForDetails.printCenterId || `shop_${selectedUserForDetails.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 10)}`;
+                          const realShopName = userShop?.name || `${selectedUserForDetails.fullName}'s Print Hub`;
+
+                          const paymentRecord: SubscriptionPayment = {
+                            id: `sub_pay_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+                            shopId: realShopId,
+                            shopName: realShopName,
+                            userId: selectedUserForDetails.id,
+                            userEmail: selectedUserForDetails.email || "",
+                            userName: selectedUserForDetails.fullName || "Shop Owner",
+                            planId: assignPlanId,
+                            planName: currentPlan?.name || "Pro Plan",
+                            billingCycle: assignBillingCycle,
+                            paymentMethod: assignPaymentMethod,
+                            amount: assignPaymentAmount,
+                            paymentDate: assignPaymentDate || new Date().toISOString().split("T")[0],
+                            referenceId: assignPaymentRef.trim() || undefined,
+                            status: "PAID",
+                            createdAt: new Date().toISOString(),
+                          };
+
+                          saveSubscriptionPayment(paymentRecord);
+                          saveSubscriptionPaymentToDB(paymentRecord).catch(console.warn);
+                          setSubPaymentsList((prev) => [paymentRecord, ...prev.filter((p) => p.id !== paymentRecord.id)]);
+
                           setShowAssignPlanModal(false);
-                          showToast(`Activated ${currentPlan?.name || "plan"} for ${selectedUserForDetails.fullName}!`);
+                          showToast(`Activated ${currentPlan?.name || "plan"} & recorded ₹${assignPaymentAmount} payment!`);
                         }}
                         style={{
                           padding: "11px 22px",

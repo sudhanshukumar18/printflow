@@ -18,7 +18,7 @@ import {
   orderBy,
 } from "firebase/firestore";
 import { db } from "./firebase";
-import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus, PaymentStatus, SubscriptionPlan, SubscriptionStatus, PlatformConfig } from "./types";
+import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus, PaymentStatus, SubscriptionPlan, SubscriptionStatus, PlatformConfig, SubscriptionPayment } from "./types";
 import { DEFAULT_PLATFORM_CONFIG } from "./types";
 import { slugify, SOLE_ADMIN_EMAIL } from "./multi-shop";
 import { calculateTrialExpiry, DEFAULT_SUBSCRIPTION_PLANS } from "./subscription";
@@ -28,6 +28,7 @@ const SHOPS_COL = "shops";
 const ORDERS_COL = "orders";
 const ORDER_ITEMS_COL = "order_items";
 const PLANS_COL = "subscription_plans";
+const SUB_PAYMENTS_COL = "subscription_payments";
 const CONFIG_COL = "platform_config";
 const CONFIG_DOC_ID = "global_settings";
 const LOCAL_CONFIG_KEY = "printflow_platform_config";
@@ -194,7 +195,7 @@ export async function getShopFromDB(shopId: string): Promise<PrintCenter | null>
     const shopRef = doc(db, SHOPS_COL, shopId);
     const snap = await getDoc(shopRef);
     if (snap.exists()) {
-      return snap.data() as PrintCenter;
+      return { ...(snap.data() as PrintCenter), id: snap.id };
     }
     return null;
   } catch (error) {
@@ -210,7 +211,7 @@ export async function getShopBySlugFromDB(slug: string): Promise<PrintCenter | n
     const q = query(collection(db, SHOPS_COL), where("slug", "==", clean));
     const snap = await getDocs(q);
     if (!snap.empty) {
-      return snap.docs[0].data() as PrintCenter;
+      return { ...(snap.docs[0].data() as PrintCenter), id: snap.docs[0].id };
     }
 
     // Fallback: check by ID
@@ -229,7 +230,7 @@ export async function getShopForUserFromDB(userId: string): Promise<PrintCenter 
     const q = query(collection(db, SHOPS_COL), where("ownerId", "==", userId));
     const snap = await getDocs(q);
     if (!snap.empty) {
-      return snap.docs[0].data() as PrintCenter;
+      return { ...(snap.docs[0].data() as PrintCenter), id: snap.docs[0].id };
     }
     return null;
   } catch (error) {
@@ -243,7 +244,7 @@ export async function getAllShopsFromDB(): Promise<PrintCenter[]> {
     const snap = await getDocs(collection(db, SHOPS_COL));
     const shops: PrintCenter[] = [];
     snap.forEach((d) => {
-      shops.push(d.data() as PrintCenter);
+      shops.push({ ...(d.data() as PrintCenter), id: d.id });
     });
     return shops.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   } catch (error) {
@@ -703,6 +704,37 @@ export function subscribePlatformConfig(callback: (config: PlatformConfig) => vo
   } catch (error) {
     console.warn("Could not subscribe to Firestore platform config listener:", error);
     return () => {};
+  }
+}
+
+// ── SUBSCRIPTION PAYMENTS (ADMIN LEDGER) ──
+
+export async function saveSubscriptionPaymentToDB(payment: SubscriptionPayment): Promise<boolean> {
+  try {
+    const paymentRef = doc(db, SUB_PAYMENTS_COL, payment.id);
+    await setDoc(paymentRef, removeUndefined(payment));
+    return true;
+  } catch (error) {
+    console.warn("Error saving subscription payment to Firestore (saved locally):", error);
+    return false;
+  }
+}
+
+export async function getSubscriptionPaymentsFromDB(): Promise<SubscriptionPayment[]> {
+  try {
+    const colRef = collection(db, SUB_PAYMENTS_COL);
+    const snapshot = await getDocs(colRef);
+    const payments: SubscriptionPayment[] = [];
+    snapshot.forEach((d) => {
+      payments.push(d.data() as SubscriptionPayment);
+    });
+    payments.sort(
+      (a, b) => new Date(b.createdAt || b.paymentDate).getTime() - new Date(a.createdAt || a.paymentDate).getTime()
+    );
+    return payments;
+  } catch (error) {
+    console.warn("Error fetching subscription payments from Firestore:", error);
+    return [];
   }
 }
 

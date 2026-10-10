@@ -4,7 +4,7 @@
    and SuperAdmin subscription control.
    ============================================= */
 
-import type { SubscriptionPlan, SubscriptionStatus, User, PrintCenter } from "./types";
+import type { SubscriptionPlan, SubscriptionStatus, User, PrintCenter, SubscriptionPayment } from "./types";
 
 export const DEFAULT_TRIAL_DAYS = 7;
 
@@ -235,4 +235,54 @@ export function isExpiringSoon(dateStr?: string, thresholdDays: number = 3): boo
   if (!dateStr) return false;
   const days = getDaysRemaining(dateStr);
   return days > 0 && days <= thresholdDays;
+}
+
+// ── SUBSCRIPTION PAYMENTS STORAGE ──
+
+const SUB_PAYMENTS_STORAGE_KEY = "printflow_subscription_payments";
+
+export const DEFAULT_SUBSCRIPTION_PAYMENTS: SubscriptionPayment[] = [
+  {
+    id: "sub_pay_aeons_01",
+    shopId: "shop_aeons_hub_01",
+    shopName: "Aeons Print Hub",
+    userId: "user_aeons_owner",
+    userEmail: "aeonslab@gmail.com",
+    userName: "Sudhanshu Kumar",
+    planId: "plan_pro_monthly",
+    planName: "Pro Xerox Hub",
+    billingCycle: "MONTHLY",
+    paymentMethod: "UPI",
+    amount: 499,
+    paymentDate: new Date().toISOString().split("T")[0],
+    referenceId: "UPI9823471029",
+    status: "PAID",
+    createdAt: new Date().toISOString(),
+  },
+];
+
+export function getSubscriptionPayments(): SubscriptionPayment[] {
+  if (typeof window === "undefined") return DEFAULT_SUBSCRIPTION_PAYMENTS;
+  try {
+    const raw = localStorage.getItem(SUB_PAYMENTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  return DEFAULT_SUBSCRIPTION_PAYMENTS;
+}
+
+export function saveSubscriptionPayment(payment: SubscriptionPayment): SubscriptionPayment[] {
+  const current = getSubscriptionPayments();
+  const updated = [payment, ...current.filter((p) => p.id !== payment.id)];
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(SUB_PAYMENTS_STORAGE_KEY, JSON.stringify(updated));
+      window.dispatchEvent(
+        new CustomEvent("printflow:sub-payments-updated", { detail: { payment } })
+      );
+    } catch {}
+  }
+  return updated;
 }

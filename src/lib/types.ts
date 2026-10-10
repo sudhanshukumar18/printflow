@@ -284,6 +284,25 @@ export interface Payment {
   createdAt: string;
 }
 
+// ── Subscription Payment Record (Admin Ledger) ──
+export interface SubscriptionPayment {
+  id: string;
+  shopId: string;
+  shopName: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  planId: string;
+  planName: string;
+  billingCycle: "MONTHLY" | "YEARLY";
+  paymentMethod: "UPI" | "CASH";
+  amount: number;
+  paymentDate: string;
+  referenceId?: string;
+  status: "PAID";
+  createdAt: string;
+}
+
 // ── Notification ──
 export type NotificationType =
   | "ORDER_RECEIVED"
