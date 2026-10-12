@@ -157,70 +157,72 @@ export function CustomerApp() {
       )}
 
       {/* Content */}
-      <div className="pf-container">
+      <div className="pf-container" style={activeTab === "upload" ? { paddingBottom: 24, maxWidth: 1080 } : undefined}>
         {renderContent()}
       </div>
 
-      {/* Bottom Navigation */}
-      <nav className="pf-bottom-nav pf-glass-nav">
-        <div className="pf-bottom-nav-inner">
-          <button
-            className={`pf-bottom-nav-item ${activeTab === "home" ? "pf-bottom-nav-item-active" : ""}`}
-            onClick={() => setActiveTab("home")}
-          >
-            <Home size={22} />
-            <span>Home</span>
-          </button>
-
-          <button
-            className={`pf-bottom-nav-item ${activeTab === "orders" ? "pf-bottom-nav-item-active" : ""}`}
-            onClick={() => setActiveTab("orders")}
-          >
-            <FileText size={22} />
-            <span>Orders</span>
-          </button>
-
-          <div className="pf-bottom-nav-upload">
+      {/* Bottom Navigation - Only rendered for main browsing tabs (Home, Orders, Profile) */}
+      {activeTab !== "upload" && (
+        <nav className="pf-bottom-nav pf-glass-nav">
+          <div className="pf-bottom-nav-inner">
             <button
-              className="pf-bottom-nav-upload-btn"
-              onClick={() => setActiveTab("upload")}
-              aria-label="Upload document"
-              disabled={isSuspended}
-              style={{ opacity: isSuspended ? 0.5 : 1, cursor: isSuspended ? "not-allowed" : "pointer" }}
+              className={`pf-bottom-nav-item ${activeTab === "home" ? "pf-bottom-nav-item-active" : ""}`}
+              onClick={() => setActiveTab("home")}
             >
-              <Plus size={24} />
+              <Home size={22} />
+              <span>Home</span>
+            </button>
+
+            <button
+              className={`pf-bottom-nav-item ${activeTab === "orders" ? "pf-bottom-nav-item-active" : ""}`}
+              onClick={() => setActiveTab("orders")}
+            >
+              <FileText size={22} />
+              <span>Orders</span>
+            </button>
+
+            <div className="pf-bottom-nav-upload">
+              <button
+                className="pf-bottom-nav-upload-btn"
+                onClick={() => setActiveTab("upload")}
+                aria-label="Upload document"
+                disabled={isSuspended}
+                style={{ opacity: isSuspended ? 0.5 : 1, cursor: isSuspended ? "not-allowed" : "pointer" }}
+              >
+                <Plus size={24} />
+              </button>
+            </div>
+
+            <button
+              className={`pf-bottom-nav-item ${activeTab === "profile" ? "pf-bottom-nav-item-active" : ""}`}
+              onClick={() => setActiveTab("profile")}
+            >
+              <User size={22} />
+              <span>Profile</span>
+            </button>
+
+            <button
+              className={`pf-bottom-nav-item`}
+              onClick={() => setShowNotifications(true)}
+              style={{ position: "relative" }}
+            >
+              <Bell size={22} />
+              <span>Alerts</span>
+              {unreadCount > 0 && (
+                <div style={{
+                  position: "absolute", top: 2, right: 14,
+                  width: 16, height: 16, borderRadius: "50%",
+                  background: "var(--pf-error)", color: "white",
+                  fontSize: 9, fontWeight: 700,
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                }}>
+                  {unreadCount}
+                </div>
+              )}
             </button>
           </div>
-
-          <button
-            className={`pf-bottom-nav-item ${activeTab === "profile" ? "pf-bottom-nav-item-active" : ""}`}
-            onClick={() => setActiveTab("profile")}
-          >
-            <User size={22} />
-            <span>Profile</span>
-          </button>
-
-          <button
-            className={`pf-bottom-nav-item`}
-            onClick={() => setShowNotifications(true)}
-            style={{ position: "relative" }}
-          >
-            <Bell size={22} />
-            <span>Alerts</span>
-            {unreadCount > 0 && (
-              <div style={{
-                position: "absolute", top: 2, right: 14,
-                width: 16, height: 16, borderRadius: "50%",
-                background: "var(--pf-error)", color: "white",
-                fontSize: 9, fontWeight: 700,
-                display: "flex", alignItems: "center", justifyContent: "center",
-              }}>
-                {unreadCount}
-              </div>
-            )}
-          </button>
-        </div>
-      </nav>
+        </nav>
+      )}
     </div>
   );
 }
