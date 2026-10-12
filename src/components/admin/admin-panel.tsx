@@ -9,7 +9,7 @@ import {
   Trash2, ExternalLink, RefreshCw, Clock, Store, Phone,
   Mail, Check, X, ChevronRight, ArrowLeft, Bell, Sparkles,
   Send, Smartphone, IndianRupee, Layers, UserCheck, ShieldAlert,
-  HardDrive, Database, Zap, Unlock, Crown, Copy, Filter, FileText, CheckCircle
+  HardDrive, Database, Zap, Unlock, Crown, Copy, Filter, FileText, CheckCircle, Printer
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
@@ -83,9 +83,12 @@ export function AdminPanel() {
   const [paymentSearchQuery, setPaymentSearchQuery] = useState("");
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<"ALL" | "UPI" | "CASH">("ALL");
   const [paymentCycleFilter, setPaymentCycleFilter] = useState<"ALL" | "MONTHLY" | "YEARLY">("ALL");
+  const [selectedPaymentForReceipt, setSelectedPaymentForReceipt] = useState<SubscriptionPayment | null>(null);
+  const [expiringSearchQuery, setExpiringSearchQuery] = useState("");
 
   // Modals & Active Selections
   const [selectedUserForDetails, setSelectedUserForDetails] = useState<User | null>(null);
+  const [assignPlanUser, setAssignPlanUser] = useState<User | null>(null);
   const [showAssignPlanModal, setShowAssignPlanModal] = useState(false);
   const [assignPlanId, setAssignPlanId] = useState("plan_pro_monthly");
   const [assignBillingCycle, setAssignBillingCycle] = useState<"MONTHLY" | "YEARLY">("MONTHLY");
@@ -274,6 +277,21 @@ export function AdminPanel() {
     });
   }, [usersList]);
 
+  const filteredExpiringUsers = useMemo(() => {
+    if (!expiringSearchQuery.trim()) return expiringUsers;
+    const q = expiringSearchQuery.toLowerCase();
+    return expiringUsers.filter((u) => {
+      const shop = shopsList.find((s) => s.ownerId === u.id || s.id === u.printCenterId);
+      return (
+        u.fullName?.toLowerCase().includes(q) ||
+        u.email?.toLowerCase().includes(q) ||
+        u.subscriptionPlanName?.toLowerCase().includes(q) ||
+        shop?.name?.toLowerCase().includes(q) ||
+        shop?.id?.toLowerCase().includes(q)
+      );
+    });
+  }, [expiringUsers, expiringSearchQuery, shopsList]);
+
   // Handle Create User
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -403,6 +421,21 @@ export function AdminPanel() {
     showToast(`Extended trial for ${targetUser.fullName} by ${days} days!`);
     setSelectedUserForDetails(null);
     reloadData();
+  };
+
+  // Open Renew & Plan Assignment Modal for expiring user
+  const handleOpenRenewModal = (targetUser: User) => {
+    setSelectedUserForDetails(null); // Never open the user details slide-over drawer
+    setAssignPlanUser(targetUser);
+    const paidOnly = plansList.filter((p) => p.price > 0 && !p.id.toLowerCase().includes("trial") && !p.name.toLowerCase().includes("trial"));
+    const initialPlan = paidOnly.find((p) => p.id === targetUser.subscriptionPlanId) || paidOnly[0] || plansList[0];
+    const initialPlanId = initialPlan ? initialPlan.id : "plan_pro_monthly";
+    setAssignPlanId(initialPlanId);
+    setAssignBillingCycle("MONTHLY");
+    setAssignPaymentAmount(initialPlan ? initialPlan.price : 299);
+    setAssignPaymentDate(new Date().toISOString().split("T")[0]);
+    setAssignPaymentRef("");
+    setShowAssignPlanModal(true);
   };
 
   // Delete User Account
@@ -570,50 +603,53 @@ export function AdminPanel() {
         style={{
           background: "#ffffff",
           borderBottom: "1px solid #e2e8f0",
-          padding: "16px 32px",
+          padding: "18px 40px",
           position: "sticky",
           top: 0,
           zIndex: 40,
         }}
       >
-        <div style={{ maxWidth: 1400, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 16 }}>
+        <div style={{ maxWidth: 1720, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 16 }}>
           {/* Left: Branding matching screenshot */}
-          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
             <div
               style={{
-                width: 44,
-                height: 44,
-                borderRadius: 12,
+                width: 48,
+                height: 48,
+                borderRadius: 14,
                 background: "#f0f9ff",
                 border: "1.5px solid #bae6fd",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
                 color: "#0284c7",
+                boxShadow: "0 2px 8px rgba(2, 132, 199, 0.08)",
+                flexShrink: 0,
               }}
             >
-              <Shield size={24} strokeWidth={2.2} />
+              <Shield size={26} strokeWidth={2.2} />
             </div>
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <h1 style={{ fontSize: 22, fontWeight: 900, margin: 0, color: "#0f172a", letterSpacing: "-0.02em" }}>
+                <h1 style={{ fontSize: 24, fontWeight: 900, margin: 0, color: "#0f172a", letterSpacing: "-0.02em" }}>
                   Admin Control Center
                 </h1>
                 <span
                   style={{
-                    padding: "2px 8px",
+                    padding: "3px 10px",
                     borderRadius: "100px",
                     background: "#eff6ff",
                     border: "1px solid #bfdbfe",
                     color: "#1d4ed8",
                     fontSize: 11,
-                    fontWeight: 700,
+                    fontWeight: 800,
+                    letterSpacing: "0.04em",
                   }}
                 >
                   SUPERADMIN
                 </span>
               </div>
-              <p style={{ margin: "3px 0 0 0", fontSize: 13, color: "#64748b", fontWeight: 500 }}>
+              <p style={{ margin: "4px 0 0 0", fontSize: 13.5, color: "#64748b", fontWeight: 500 }}>
                 Manage global platform settings, subscription plans, and monitor system-wide activity.
               </p>
             </div>
@@ -626,14 +662,15 @@ export function AdminPanel() {
               style={{
                 display: "inline-flex",
                 alignItems: "center",
-                gap: 6,
-                padding: "8px 14px",
-                borderRadius: "10px",
+                gap: 8,
+                padding: "9px 16px",
+                borderRadius: "12px",
                 background: "#f1f5f9",
                 color: "#475569",
-                fontSize: 13,
+                fontSize: 13.5,
                 fontWeight: 600,
                 textDecoration: "none",
+                transition: "all 0.15s ease",
               }}
             >
               <ArrowLeft size={16} />
@@ -648,15 +685,16 @@ export function AdminPanel() {
               style={{
                 display: "inline-flex",
                 alignItems: "center",
-                gap: 6,
-                padding: "8px 14px",
-                borderRadius: "10px",
+                gap: 8,
+                padding: "9px 16px",
+                borderRadius: "12px",
                 background: "#ffffff",
                 border: "1px solid #cbd5e1",
                 color: "#334155",
-                fontSize: 13,
+                fontSize: 13.5,
                 fontWeight: 600,
                 cursor: "pointer",
+                transition: "all 0.15s ease",
               }}
             >
               <RefreshCw size={15} />
@@ -669,15 +707,16 @@ export function AdminPanel() {
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 8,
-                padding: "9px 18px",
-                borderRadius: "10px",
+                padding: "10px 20px",
+                borderRadius: "12px",
                 background: "linear-gradient(135deg, #0284c7, #2563eb)",
                 color: "#ffffff",
-                fontSize: 13,
+                fontSize: 13.5,
                 fontWeight: 700,
                 border: "none",
                 cursor: "pointer",
-                boxShadow: "0 4px 12px rgba(37, 99, 235, 0.25)",
+                boxShadow: "0 4px 14px rgba(37, 99, 235, 0.25)",
+                transition: "all 0.15s ease",
               }}
             >
               <Plus size={16} strokeWidth={2.5} />
@@ -687,9 +726,9 @@ export function AdminPanel() {
             {/* Notification Bell */}
             <div
               style={{
-                width: 38,
-                height: 38,
-                borderRadius: "50%",
+                width: 42,
+                height: 42,
+                borderRadius: "12px",
                 background: "#ffffff",
                 border: "1px solid #e2e8f0",
                 display: "flex",
@@ -700,13 +739,13 @@ export function AdminPanel() {
                 cursor: "pointer",
               }}
             >
-              <Bell size={18} />
+              <Bell size={19} />
               {topMetrics.expiringSoon > 0 && (
                 <span
                   style={{
                     position: "absolute",
-                    top: 6,
-                    right: 6,
+                    top: 8,
+                    right: 8,
                     width: 8,
                     height: 8,
                     borderRadius: "50%",
@@ -719,27 +758,27 @@ export function AdminPanel() {
         </div>
       </header>
 
-      {/* Main Content Container */}
-      <main style={{ maxWidth: 1400, margin: "0 auto", padding: "28px 32px" }}>
+      {/* Main Content Container - Expansive Fluid Layout */}
+      <main style={{ maxWidth: 1720, margin: "0 auto", padding: "32px 40px" }}>
         {/* Toast Alert */}
         {toastMessage && (
           <div
             style={{
-              padding: "12px 18px",
+              padding: "14px 20px",
               background: "#ecfdf5",
               border: "1px solid #a7f3d0",
-              borderRadius: "12px",
+              borderRadius: "14px",
               color: "#065f46",
-              fontSize: 13,
+              fontSize: 14,
               fontWeight: 700,
               display: "flex",
               alignItems: "center",
-              gap: 10,
-              marginBottom: 20,
-              boxShadow: "0 4px 12px rgba(16, 185, 129, 0.1)",
+              gap: 12,
+              marginBottom: 24,
+              boxShadow: "0 4px 14px rgba(16, 185, 129, 0.12)",
             }}
           >
-            <CheckCircle2 size={18} color="#10b981" />
+            <CheckCircle2 size={19} color="#10b981" />
             <span>{toastMessage}</span>
           </div>
         )}
@@ -748,30 +787,31 @@ export function AdminPanel() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
-            gap: 20,
-            marginBottom: 28,
+            gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+            gap: 24,
+            marginBottom: 32,
           }}
         >
           {/* Card 1: TOTAL USERS */}
           <div
             style={{
               background: "#ffffff",
-              borderRadius: "16px",
-              padding: "20px 24px",
+              borderRadius: "18px",
+              padding: "24px 28px",
               border: "1px solid #e2e8f0",
-              borderTop: "3.5px solid #0284c7",
-              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.03)",
+              borderTop: "4px solid #0284c7",
+              boxShadow: "0 4px 20px rgba(0, 0, 0, 0.03)",
               display: "flex",
               alignItems: "center",
-              gap: 18,
+              gap: 20,
+              transition: "transform 0.15s ease, box-shadow 0.15s ease",
             }}
           >
             <div
               style={{
-                width: 48,
-                height: 48,
-                borderRadius: "12px",
+                width: 54,
+                height: 54,
+                borderRadius: "14px",
                 background: "#e0f2fe",
                 color: "#0284c7",
                 display: "flex",
@@ -780,13 +820,13 @@ export function AdminPanel() {
                 flexShrink: 0,
               }}
             >
-              <Users size={24} />
+              <Users size={26} />
             </div>
             <div>
-              <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+              <div style={{ fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
                 TOTAL USERS
               </div>
-              <div style={{ fontSize: 30, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
+              <div style={{ fontSize: 34, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
                 {topMetrics.totalUsers}
               </div>
             </div>
@@ -796,21 +836,22 @@ export function AdminPanel() {
           <div
             style={{
               background: "#ffffff",
-              borderRadius: "16px",
-              padding: "20px 24px",
+              borderRadius: "18px",
+              padding: "24px 28px",
               border: "1px solid #e2e8f0",
-              borderTop: "3.5px solid #10b981",
-              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.03)",
+              borderTop: "4px solid #10b981",
+              boxShadow: "0 4px 20px rgba(0, 0, 0, 0.03)",
               display: "flex",
               alignItems: "center",
-              gap: 18,
+              gap: 20,
+              transition: "transform 0.15s ease, box-shadow 0.15s ease",
             }}
           >
             <div
               style={{
-                width: 48,
-                height: 48,
-                borderRadius: "12px",
+                width: 54,
+                height: 54,
+                borderRadius: "14px",
                 background: "#dcfce7",
                 color: "#16a34a",
                 display: "flex",
@@ -819,13 +860,13 @@ export function AdminPanel() {
                 flexShrink: 0,
               }}
             >
-              <CheckCircle2 size={24} />
+              <CheckCircle2 size={26} />
             </div>
             <div>
-              <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+              <div style={{ fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
                 ACTIVE PRINT SHOPS
               </div>
-              <div style={{ fontSize: 30, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
+              <div style={{ fontSize: 34, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
                 {topMetrics.activeClinics}
               </div>
             </div>
@@ -835,21 +876,22 @@ export function AdminPanel() {
           <div
             style={{
               background: "#ffffff",
-              borderRadius: "16px",
-              padding: "20px 24px",
+              borderRadius: "18px",
+              padding: "24px 28px",
               border: "1px solid #e2e8f0",
-              borderTop: "3.5px solid #f59e0b",
-              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.03)",
+              borderTop: "4px solid #f59e0b",
+              boxShadow: "0 4px 20px rgba(0, 0, 0, 0.03)",
               display: "flex",
               alignItems: "center",
-              gap: 18,
+              gap: 20,
+              transition: "transform 0.15s ease, box-shadow 0.15s ease",
             }}
           >
             <div
               style={{
-                width: 48,
-                height: 48,
-                borderRadius: "12px",
+                width: 54,
+                height: 54,
+                borderRadius: "14px",
                 background: "#fef3c7",
                 color: "#d97706",
                 display: "flex",
@@ -858,13 +900,13 @@ export function AdminPanel() {
                 flexShrink: 0,
               }}
             >
-              <AlertTriangle size={24} />
+              <AlertTriangle size={26} />
             </div>
             <div>
-              <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+              <div style={{ fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
                 EXPIRING SOON
               </div>
-              <div style={{ fontSize: 30, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
+              <div style={{ fontSize: 34, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
                 {topMetrics.expiringSoon}
               </div>
             </div>
@@ -874,21 +916,22 @@ export function AdminPanel() {
           <div
             style={{
               background: "#ffffff",
-              borderRadius: "16px",
-              padding: "20px 24px",
+              borderRadius: "18px",
+              padding: "24px 28px",
               border: "1px solid #e2e8f0",
-              borderTop: "3.5px solid #ef4444",
-              boxShadow: "0 4px 16px rgba(0, 0, 0, 0.03)",
+              borderTop: "4px solid #ef4444",
+              boxShadow: "0 4px 20px rgba(0, 0, 0, 0.03)",
               display: "flex",
               alignItems: "center",
-              gap: 18,
+              gap: 20,
+              transition: "transform 0.15s ease, box-shadow 0.15s ease",
             }}
           >
             <div
               style={{
-                width: 48,
-                height: 48,
-                borderRadius: "12px",
+                width: 54,
+                height: 54,
+                borderRadius: "14px",
                 background: "#fee2e2",
                 color: "#dc2626",
                 display: "flex",
@@ -897,13 +940,13 @@ export function AdminPanel() {
                 flexShrink: 0,
               }}
             >
-              <Lock size={24} />
+              <Lock size={26} />
             </div>
             <div>
-              <div style={{ fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+              <div style={{ fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
                 EXPIRED/LOCKED
               </div>
-              <div style={{ fontSize: 30, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
+              <div style={{ fontSize: 34, fontWeight: 900, color: "#0f172a", lineHeight: 1.15, marginTop: 4 }}>
                 {topMetrics.expiredOrLocked}
               </div>
             </div>
@@ -914,15 +957,16 @@ export function AdminPanel() {
         <div
           style={{
             background: "#ffffff",
-            borderRadius: "16px",
+            borderRadius: "18px",
             border: "1px solid #e2e8f0",
             padding: "8px 12px",
-            marginBottom: 24,
-            boxShadow: "0 2px 8px rgba(0,0,0,0.02)",
+            marginBottom: 28,
+            boxShadow: "0 2px 10px rgba(0,0,0,0.02)",
             display: "flex",
             alignItems: "center",
             gap: 6,
-            flexWrap: "wrap",
+            overflowX: "auto",
+            scrollbarWidth: "none",
           }}
         >
           {[
@@ -950,13 +994,13 @@ export function AdminPanel() {
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 8,
-                  padding: "9px 14px",
-                  borderRadius: "10px",
-                  fontSize: 13,
+                  padding: "10px 16px",
+                  borderRadius: "12px",
+                  fontSize: 13.5,
                   fontWeight: isActive ? 700 : 500,
                   color: isActive ? "#0284c7" : "#475569",
                   background: isActive ? "#e0f2fe" : "transparent",
-                  border: "none",
+                  border: isActive ? "1px solid #bae6fd" : "1px solid transparent",
                   cursor: "pointer",
                   whiteSpace: "nowrap",
                   transition: "all 0.15s ease",
@@ -988,16 +1032,16 @@ export function AdminPanel() {
           <div
             style={{
               background: "#ffffff",
-              borderRadius: "18px",
+              borderRadius: "20px",
               border: "1px solid #e2e8f0",
-              boxShadow: "0 4px 20px rgba(0, 0, 0, 0.03)",
+              boxShadow: "0 4px 24px rgba(0, 0, 0, 0.03)",
               overflow: "hidden",
             }}
           >
             {/* Filter and Search Bar row */}
             <div
               style={{
-                padding: "20px 24px",
+                padding: "22px 28px",
                 borderBottom: "1px solid #f1f5f9",
                 display: "flex",
                 alignItems: "center",
@@ -1007,11 +1051,11 @@ export function AdminPanel() {
               }}
             >
               {/* Left: Search input */}
-              <div style={{ position: "relative", minWidth: 280, maxWidth: 380, flex: 1 }}>
+              <div style={{ position: "relative", minWidth: 320, maxWidth: 500, flex: 1 }}>
                 <Search
-                  size={17}
+                  size={18}
                   color="#94a3b8"
-                  style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)" }}
+                  style={{ position: "absolute", left: 16, top: "50%", transform: "translateY(-50%)" }}
                 />
                 <input
                   type="text"
@@ -1020,18 +1064,19 @@ export function AdminPanel() {
                   onChange={(e) => setSearchQuery(e.target.value)}
                   style={{
                     width: "100%",
-                    padding: "9px 14px 9px 40px",
+                    padding: "11px 16px 11px 44px",
                     borderRadius: "100px",
                     border: "1px solid #cbd5e1",
-                    fontSize: 13,
+                    fontSize: 14,
                     outline: "none",
                     background: "#f8fafc",
+                    transition: "all 0.15s ease",
                   }}
                 />
               </div>
 
               {/* Right: Filter Pills */}
-              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 {(["ALL", "ACTIVE", "TRIAL", "PENDING", "EXPIRED", "LOCKED"] as FilterStatus[]).map((pill) => {
                   const isSelected = statusFilter === pill;
                   return (
@@ -1039,9 +1084,9 @@ export function AdminPanel() {
                       key={pill}
                       onClick={() => setStatusFilter(pill)}
                       style={{
-                        padding: "6px 16px",
+                        padding: "8px 18px",
                         borderRadius: "100px",
-                        fontSize: 12,
+                        fontSize: 13,
                         fontWeight: isSelected ? 700 : 500,
                         border: isSelected ? "1.5px solid #0284c7" : "1px solid #e2e8f0",
                         background: isSelected ? "#f0f9ff" : "#ffffff",
@@ -1062,20 +1107,20 @@ export function AdminPanel() {
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
                 <thead>
-                  <tr style={{ borderBottom: "1px solid #f1f5f9", background: "#ffffff" }}>
-                    <th style={{ padding: "14px 24px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                  <tr style={{ borderBottom: "1px solid #f1f5f9", background: "#f8fafc" }}>
+                    <th style={{ padding: "16px 28px", fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
                       USER / CLINIC
                     </th>
-                    <th style={{ padding: "14px 20px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                    <th style={{ padding: "16px 24px", fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
                       CONTACT
                     </th>
-                    <th style={{ padding: "14px 20px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                    <th style={{ padding: "16px 24px", fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
                       METRICS
                     </th>
-                    <th style={{ padding: "14px 20px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                    <th style={{ padding: "16px 24px", fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>
                       STATUS
                     </th>
-                    <th style={{ padding: "14px 24px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "right" }}>
+                    <th style={{ padding: "16px 28px", fontSize: 12, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "right" }}>
                       ACTIONS
                     </th>
                   </tr>
@@ -1083,9 +1128,9 @@ export function AdminPanel() {
                 <tbody>
                   {filteredUsers.length === 0 ? (
                     <tr>
-                      <td colSpan={5} style={{ padding: "48px 24px", textAlign: "center", color: "#64748b" }}>
-                        <div style={{ fontSize: 15, fontWeight: 600 }}>No users found matching current filters</div>
-                        <div style={{ fontSize: 13, marginTop: 4, color: "#94a3b8" }}>Try adjusting your search query or status filter.</div>
+                      <td colSpan={5} style={{ padding: "56px 28px", textAlign: "center", color: "#64748b" }}>
+                        <div style={{ fontSize: 16, fontWeight: 600 }}>No users found matching current filters</div>
+                        <div style={{ fontSize: 14, marginTop: 4, color: "#94a3b8" }}>Try adjusting your search query or status filter.</div>
                       </td>
                     </tr>
                   ) : (
@@ -1112,18 +1157,18 @@ export function AdminPanel() {
                           onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
                         >
                           {/* Col 1: USER / CLINIC */}
-                          <td style={{ padding: "18px 24px" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                          <td style={{ padding: "20px 28px" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
                               {/* Avatar Box with green dot */}
                               <div style={{ position: "relative" }}>
                                 <div
                                   style={{
-                                    width: 42,
-                                    height: 42,
-                                    borderRadius: "12px",
+                                    width: 46,
+                                    height: 46,
+                                    borderRadius: "14px",
                                     background: "#e0f2fe",
                                     color: "#0369a1",
-                                    fontSize: 16,
+                                    fontSize: 18,
                                     fontWeight: 800,
                                     display: "flex",
                                     alignItems: "center",
@@ -1137,8 +1182,8 @@ export function AdminPanel() {
                                     position: "absolute",
                                     bottom: -2,
                                     right: -2,
-                                    width: 10,
-                                    height: 10,
+                                    width: 12,
+                                    height: 12,
                                     borderRadius: "50%",
                                     background: "#10b981",
                                     border: "2px solid #ffffff",
@@ -1147,8 +1192,8 @@ export function AdminPanel() {
                               </div>
 
                               <div>
-                                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                                  <span style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                                  <span style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>
                                     {u.fullName || "PrintFlow User"}
                                   </span>
 
@@ -1159,14 +1204,14 @@ export function AdminPanel() {
                                       fontWeight: 600,
                                       color: isAdminAccount ? "#10b981" : "#64748b",
                                       background: isAdminAccount ? "#ecfdf5" : "#f1f5f9",
-                                      padding: "1px 6px",
+                                      padding: "2px 8px",
                                       borderRadius: "6px",
                                       display: "inline-flex",
                                       alignItems: "center",
-                                      gap: 4,
+                                      gap: 5,
                                     }}
                                   >
-                                    <span style={{ width: 5, height: 5, borderRadius: "50%", background: isAdminAccount ? "#10b981" : "#94a3b8" }} />
+                                    <span style={{ width: 6, height: 6, borderRadius: "50%", background: isAdminAccount ? "#10b981" : "#94a3b8" }} />
                                     {isAdminAccount ? "ACTIVE NOW" : formatRelativeTime(u.lastActiveAt || u.updatedAt || u.createdAt)}
                                   </span>
 
@@ -1174,11 +1219,11 @@ export function AdminPanel() {
                                   {isAdminAccount && (
                                     <span
                                       style={{
-                                        fontSize: 10,
+                                        fontSize: 11,
                                         fontWeight: 800,
                                         color: "#e11d48",
                                         background: "#ffe4e6",
-                                        padding: "1px 6px",
+                                        padding: "2px 8px",
                                         borderRadius: "6px",
                                         letterSpacing: "0.04em",
                                       }}
@@ -1189,8 +1234,8 @@ export function AdminPanel() {
                                 </div>
 
                                 {/* Shop name row with store icon */}
-                                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#64748b", marginTop: 4 }}>
-                                  <Store size={13} color="#94a3b8" />
+                                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#64748b", marginTop: 4 }}>
+                                  <Store size={14} color="#94a3b8" />
                                   <span>{shop ? shop.name : "Xerox Center"}</span>
                                 </div>
                               </div>
@@ -1198,15 +1243,15 @@ export function AdminPanel() {
                           </td>
 
                           {/* Col 2: CONTACT */}
-                          <td style={{ padding: "18px 20px" }}>
-                            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "#334155" }}>
-                                <Mail size={13} color="#94a3b8" />
+                          <td style={{ padding: "20px 24px" }}>
+                            <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13.5, color: "#334155" }}>
+                                <Mail size={14} color="#94a3b8" />
                                 <span>{u.email}</span>
                               </div>
                               {u.phone && (
-                                <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#64748b" }}>
-                                  <Phone size={12} color="#94a3b8" />
+                                <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12.5, color: "#64748b" }}>
+                                  <Phone size={13} color="#94a3b8" />
                                   <span>{u.phone}</span>
                                 </div>
                               )}
@@ -1214,13 +1259,13 @@ export function AdminPanel() {
                           </td>
 
                           {/* Col 3: METRICS */}
-                          <td style={{ padding: "18px 20px" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+                          <td style={{ padding: "20px 24px" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
                               <div>
                                 <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase" }}>
                                   ORDERS
                                 </div>
-                                <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+                                <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
                                   {m.orderCount}
                                 </div>
                               </div>
@@ -1228,7 +1273,7 @@ export function AdminPanel() {
                                 <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase" }}>
                                   REVENUE
                                 </div>
-                                <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+                                <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
                                   ₹{m.revenue}
                                 </div>
                               </div>
@@ -1236,18 +1281,18 @@ export function AdminPanel() {
                           </td>
 
                           {/* Col 4: STATUS (Pills matching screenshot) */}
-                          <td style={{ padding: "18px 20px" }}>
+                          <td style={{ padding: "20px 24px" }}>
                             <div>
                               {effStatus === "ACTIVE" && (
                                 <div>
                                   <span
                                     style={{
                                       display: "inline-block",
-                                      padding: "3px 10px",
-                                      borderRadius: "6px",
+                                      padding: "4px 12px",
+                                      borderRadius: "8px",
                                       background: "#dcfce7",
                                       color: "#15803d",
-                                      fontSize: 11,
+                                      fontSize: 12,
                                       fontWeight: 800,
                                       letterSpacing: "0.04em",
                                     }}
@@ -1255,7 +1300,7 @@ export function AdminPanel() {
                                     ACTIVE
                                   </span>
                                   {expiryDisplay !== "N/A" && (
-                                    <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}>
+                                    <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 4 }}>
                                       Exp: {expiryDisplay}
                                     </div>
                                   )}
@@ -1267,18 +1312,18 @@ export function AdminPanel() {
                                   <span
                                     style={{
                                       display: "inline-block",
-                                      padding: "3px 10px",
-                                      borderRadius: "6px",
+                                      padding: "4px 12px",
+                                      borderRadius: "8px",
                                       background: "#fef3c7",
                                       color: "#b45309",
-                                      fontSize: 11,
+                                      fontSize: 12,
                                       fontWeight: 800,
                                       letterSpacing: "0.04em",
                                     }}
                                   >
                                     TRIAL (7D)
                                   </span>
-                                  <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}>
+                                  <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 4 }}>
                                     Exp: {expiryDisplay}
                                   </div>
                                 </div>
@@ -1288,11 +1333,11 @@ export function AdminPanel() {
                                 <span
                                   style={{
                                     display: "inline-block",
-                                    padding: "3px 10px",
-                                    borderRadius: "6px",
+                                    padding: "4px 12px",
+                                    borderRadius: "8px",
                                     background: "#ccfbf1",
                                     color: "#0f766e",
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     fontWeight: 800,
                                     letterSpacing: "0.04em",
                                   }}
@@ -1305,11 +1350,11 @@ export function AdminPanel() {
                                 <span
                                   style={{
                                     display: "inline-block",
-                                    padding: "3px 10px",
-                                    borderRadius: "6px",
+                                    padding: "4px 12px",
+                                    borderRadius: "8px",
                                     background: "#f1f5f9",
                                     color: "#475569",
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     fontWeight: 800,
                                     letterSpacing: "0.04em",
                                   }}
@@ -1323,18 +1368,18 @@ export function AdminPanel() {
                                   <span
                                     style={{
                                       display: "inline-block",
-                                      padding: "3px 10px",
-                                      borderRadius: "6px",
+                                      padding: "4px 12px",
+                                      borderRadius: "8px",
                                       background: "#fee2e2",
                                       color: "#b91c1c",
-                                      fontSize: 11,
+                                      fontSize: 12,
                                       fontWeight: 800,
                                       letterSpacing: "0.04em",
                                     }}
                                   >
                                     EXPIRED
                                   </span>
-                                  <div style={{ fontSize: 11, color: "#ef4444", marginTop: 3 }}>
+                                  <div style={{ fontSize: 11.5, color: "#ef4444", marginTop: 4 }}>
                                     Trial ended
                                   </div>
                                 </div>
@@ -1344,11 +1389,11 @@ export function AdminPanel() {
                                 <span
                                   style={{
                                     display: "inline-block",
-                                    padding: "3px 10px",
-                                    borderRadius: "6px",
+                                    padding: "4px 12px",
+                                    borderRadius: "8px",
                                     background: "#fecdd3",
                                     color: "#9f1239",
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     fontWeight: 800,
                                     letterSpacing: "0.04em",
                                   }}
@@ -1360,27 +1405,27 @@ export function AdminPanel() {
                           </td>
 
                           {/* Col 5: ACTIONS */}
-                          <td style={{ padding: "18px 24px", textAlign: "right" }}>
-                            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                          <td style={{ padding: "20px 28px", textAlign: "right" }}>
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
                               {/* Outreach Button */}
                               <button
                                 onClick={() => setSelectedUserForOutreach(u)}
                                 style={{
                                   display: "inline-flex",
                                   alignItems: "center",
-                                  gap: 6,
-                                  padding: "6px 14px",
-                                  borderRadius: "8px",
+                                  gap: 7,
+                                  padding: "8px 16px",
+                                  borderRadius: "10px",
                                   border: "1px solid #86efac",
                                   background: "#f0fdf4",
                                   color: "#16a34a",
-                                  fontSize: 12,
+                                  fontSize: 13,
                                   fontWeight: 700,
                                   cursor: "pointer",
                                   transition: "all 0.15s ease",
                                 }}
                               >
-                                <MessageSquare size={13} />
+                                <MessageSquare size={14} />
                                 <span>Outreach</span>
                               </button>
 
@@ -1390,20 +1435,20 @@ export function AdminPanel() {
                                 style={{
                                   display: "inline-flex",
                                   alignItems: "center",
-                                  gap: 4,
-                                  padding: "6px 14px",
-                                  borderRadius: "8px",
+                                  gap: 6,
+                                  padding: "8px 16px",
+                                  borderRadius: "10px",
                                   border: "1px solid #cbd5e1",
                                   background: "#ffffff",
                                   color: "#334155",
-                                  fontSize: 12,
+                                  fontSize: 13,
                                   fontWeight: 600,
                                   cursor: "pointer",
                                   transition: "all 0.15s ease",
                                 }}
                               >
                                 <span>Details</span>
-                                <ChevronRight size={14} />
+                                <ChevronRight size={15} />
                               </button>
                             </div>
                           </td>
@@ -1644,8 +1689,8 @@ export function AdminPanel() {
                 <div
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "repeat(auto-fill, minmax(280px, 320px))",
-                    gap: 20,
+                    gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))",
+                    gap: 22,
                   }}
                 >
                   {paidPlans.map((plan) => {
@@ -1821,88 +1866,332 @@ export function AdminPanel() {
           </div>
         )}
 
-        {/* ════════ TAB 3: EXPIRING SOON VIEW ════════ */}
+        {/* ════════ TAB 3: EXPIRING SOON VIEW (APPLE / SOFT MODERN TABLE) ════════ */}
         {activeTab === "expiring" && (
-          <div style={{ background: "#ffffff", borderRadius: "18px", border: "1px solid #e2e8f0", padding: "24px 28px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
-              <AlertTriangle size={22} color="#d97706" />
-              <h2 style={{ fontSize: 20, fontWeight: 900, margin: 0 }}>
-                Expiring Within 7 Days ({expiringUsers.length})
-              </h2>
-            </div>
-            <p style={{ color: "#64748b", fontSize: 13, marginBottom: 20 }}>
-              These users or Xerox centers are approaching the end of their 7-day free trial or subscription period. Reach out via WhatsApp or extend their trial with one click.
-            </p>
-
-            {expiringUsers.length === 0 ? (
-              <div style={{ padding: "40px 0", textAlign: "center", color: "#64748b" }}>
-                <CheckCircle2 size={40} color="#10b981" style={{ margin: "0 auto 12px" }} />
-                <div style={{ fontSize: 16, fontWeight: 700 }}>No accounts expiring soon</div>
-                <div style={{ fontSize: 13, color: "#94a3b8" }}>All active subscriptions and trials are up to date!</div>
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                {expiringUsers.map((u) => {
-                  const daysLeft = getDaysRemaining(u.subscriptionEndsAt || u.trialEndsAt);
-                  return (
-                    <div
-                      key={u.id}
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 16,
+              border: "1px solid #f1f5f9",
+              overflow: "hidden",
+              boxShadow: "0 1px 3px rgba(15, 23, 42, 0.02)",
+            }}
+          >
+            {/* Integrated Header Bar */}
+            <div
+              style={{
+                padding: "16px 20px",
+                borderBottom: "1px solid #f1f5f9",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 12,
+                background: "#ffffff",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
+                    background: "#fffbeb",
+                    border: "1px solid #fef3c7",
+                    color: "#d97706",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <AlertTriangle size={17} />
+                </div>
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <h2 style={{ fontSize: 17, fontWeight: 700, color: "#0f172a", margin: 0, letterSpacing: "-0.01em" }}>
+                      Expiring Within 7 Days
+                    </h2>
+                    <span
                       style={{
-                        padding: "16px 20px",
-                        borderRadius: "12px",
-                        border: "1px solid #fed7aa",
-                        background: "#fffbeb",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        flexWrap: "wrap",
-                        gap: 14,
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: "#b45309",
+                        background: "#fef3c7",
+                        padding: "2px 7px",
+                        borderRadius: 999,
                       }}
                     >
-                      <div>
-                        <div style={{ fontSize: 15, fontWeight: 800, color: "#78350f" }}>
-                          {u.fullName} ({u.email})
-                        </div>
-                        <div style={{ fontSize: 12, color: "#92400e", marginTop: 2 }}>
-                          {daysLeft <= 0 ? "Expired today!" : `${daysLeft} days remaining on trial`} • Plan: {u.subscriptionPlanName || "7-Day Free Trial"}
-                        </div>
-                      </div>
+                      {filteredExpiringUsers.length}
+                    </span>
+                  </div>
+                  <p style={{ margin: "2px 0 0 0", fontSize: 12.5, color: "#64748b" }}>
+                    Accounts approaching trial end or renewal. Extend or renew with 1 click.
+                  </p>
+                </div>
+              </div>
 
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <button
-                          onClick={() => setSelectedUserForOutreach(u)}
+              {/* Search Bar */}
+              <div style={{ position: "relative", minWidth: 260 }}>
+                <Search
+                  size={14}
+                  style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#94a3b8" }}
+                />
+                <input
+                  type="text"
+                  value={expiringSearchQuery}
+                  onChange={(e) => setExpiringSearchQuery(e.target.value)}
+                  placeholder="Search user, email, shop..."
+                  style={{
+                    width: "100%",
+                    padding: "8px 12px 8px 34px",
+                    borderRadius: 9,
+                    border: "1px solid #e2e8f0",
+                    background: "#f8fafc",
+                    fontSize: 12.5,
+                    outline: "none",
+                    color: "#0f172a",
+                    transition: "all 0.15s ease",
+                  }}
+                  onFocus={(e) => {
+                    e.target.style.background = "#ffffff";
+                    e.target.style.borderColor = "#cbd5e1";
+                  }}
+                  onBlur={(e) => {
+                    e.target.style.background = "#f8fafc";
+                    e.target.style.borderColor = "#e2e8f0";
+                  }}
+                />
+                {expiringSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setExpiringSearchQuery("")}
+                    style={{
+                      position: "absolute",
+                      right: 10,
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      background: "none",
+                      border: "none",
+                      color: "#94a3b8",
+                      cursor: "pointer",
+                      padding: 2,
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Table or Empty State */}
+            {filteredExpiringUsers.length === 0 ? (
+              <div style={{ padding: "44px 20px", textAlign: "center", color: "#64748b" }}>
+                <div
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: "50%",
+                    background: "#f0fdf4",
+                    color: "#16a34a",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    marginBottom: 10,
+                  }}
+                >
+                  <CheckCircle2 size={22} />
+                </div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: "#0f172a" }}>
+                  {expiringSearchQuery ? "No matching expiring accounts" : "No accounts expiring soon"}
+                </div>
+                <div style={{ fontSize: 12.5, color: "#94a3b8", marginTop: 3 }}>
+                  {expiringSearchQuery
+                    ? "Try adjusting your search query."
+                    : "All active subscriptions and trials are up to date!"}
+                </div>
+              </div>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
+                  <thead>
+                    <tr style={{ background: "#fafbfc", borderBottom: "1px solid #f1f5f9" }}>
+                      <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                        Name / Email
+                      </th>
+                      <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                        Plan
+                      </th>
+                      <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                        Status
+                      </th>
+                      <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                        Expiry Date
+                      </th>
+                      <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                        Days Left
+                      </th>
+                      <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em", textAlign: "right" }}>
+                        Actions
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredExpiringUsers.map((u) => {
+                      const daysLeft = getDaysRemaining(u.subscriptionEndsAt || u.trialEndsAt);
+                      const expiryDateStr = (() => {
+                        try {
+                          const d = new Date(u.subscriptionEndsAt || u.trialEndsAt || "");
+                          return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+                        } catch {
+                          return "N/A";
+                        }
+                      })();
+
+                      return (
+                        <tr
+                          key={u.id}
                           style={{
-                            padding: "8px 14px",
-                            borderRadius: "8px",
-                            background: "#ffffff",
-                            border: "1px solid #10b981",
-                            color: "#059669",
-                            fontSize: 12,
-                            fontWeight: 700,
-                            cursor: "pointer",
+                            borderBottom: "1px solid #f8fafc",
+                            transition: "background 0.15s ease",
+                          }}
+                          onMouseEnter={(e) => {
+                            (e.currentTarget as HTMLElement).style.background = "#fcfdfd";
+                          }}
+                          onMouseLeave={(e) => {
+                            (e.currentTarget as HTMLElement).style.background = "transparent";
                           }}
                         >
-                          WhatsApp Outreach
-                        </button>
-                        <button
-                          onClick={() => handleQuickExtend(u, 7)}
-                          style={{
-                            padding: "8px 14px",
-                            borderRadius: "8px",
-                            background: "#0284c7",
-                            color: "#ffffff",
-                            fontSize: 12,
-                            fontWeight: 700,
-                            border: "none",
-                            cursor: "pointer",
-                          }}
-                        >
-                          + Extend 7 Days
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                          {/* Col 1: Name / Email */}
+                          <td style={{ padding: "14px 18px" }}>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: "#0f172a" }}>
+                              {u.fullName}
+                            </div>
+                            <div style={{ fontSize: 12, color: "#64748b", marginTop: 1 }}>
+                              {u.email}
+                            </div>
+                          </td>
+
+                          {/* Col 2: Plan */}
+                          <td style={{ padding: "14px 18px" }}>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: "#1e293b" }}>
+                              {u.subscriptionPlanName || "7-Day Free Starter Trial"}
+                            </div>
+                          </td>
+
+                          {/* Col 3: Status */}
+                          <td style={{ padding: "14px 18px" }}>
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 5,
+                                padding: "3px 9px",
+                                borderRadius: 999,
+                                fontSize: 11,
+                                fontWeight: 600,
+                                background: "#f0fdf4",
+                                color: "#16a34a",
+                              }}
+                            >
+                              <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#22c55e" }} />
+                              <span>{u.subscriptionStatus || "TRIAL"}</span>
+                            </span>
+                          </td>
+
+                          {/* Col 4: Expiry Date */}
+                          <td style={{ padding: "14px 18px" }}>
+                            <div style={{ fontSize: 13, color: "#0f172a", fontWeight: 500 }}>
+                              {expiryDateStr}
+                            </div>
+                          </td>
+
+                          {/* Col 5: Days Left */}
+                          <td style={{ padding: "14px 18px" }}>
+                            <div
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 5,
+                                fontSize: 12,
+                                fontWeight: 600,
+                                color: daysLeft <= 2 ? "#b91c1c" : "#b45309",
+                              }}
+                            >
+                              <AlertTriangle size={13} color={daysLeft <= 2 ? "#ef4444" : "#f59e0b"} />
+                              <span>{daysLeft <= 0 ? "Expired" : `${daysLeft} days`}</span>
+                            </div>
+                          </td>
+
+                          {/* Col 6: Actions (Simple with Renew button) */}
+                          <td style={{ padding: "14px 18px", textAlign: "right" }}>
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenRenewModal(u)}
+                                title="Renew subscription or activate plan"
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 5,
+                                  padding: "6px 14px",
+                                  borderRadius: 8,
+                                  background: "#16a34a",
+                                  color: "#ffffff",
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  border: "none",
+                                  cursor: "pointer",
+                                  boxShadow: "0 1px 3px rgba(22, 163, 74, 0.2)",
+                                  transition: "all 0.15s ease",
+                                }}
+                                onMouseEnter={(e) => {
+                                  (e.currentTarget as HTMLElement).style.background = "#15803d";
+                                }}
+                                onMouseLeave={(e) => {
+                                  (e.currentTarget as HTMLElement).style.background = "#16a34a";
+                                }}
+                              >
+                                <RefreshCw size={12} />
+                                <span>Renew</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setSelectedUserForOutreach(u)}
+                                title="WhatsApp Outreach"
+                                style={{
+                                  width: 28,
+                                  height: 28,
+                                  borderRadius: 7,
+                                  background: "#f8fafc",
+                                  border: "1px solid #e2e8f0",
+                                  color: "#64748b",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  cursor: "pointer",
+                                  transition: "all 0.15s ease",
+                                }}
+                                onMouseEnter={(e) => {
+                                  (e.currentTarget as HTMLElement).style.background = "#f0fdf4";
+                                  (e.currentTarget as HTMLElement).style.color = "#16a34a";
+                                  (e.currentTarget as HTMLElement).style.borderColor = "#bbf7d0";
+                                }}
+                                onMouseLeave={(e) => {
+                                  (e.currentTarget as HTMLElement).style.background = "#f8fafc";
+                                  (e.currentTarget as HTMLElement).style.color = "#64748b";
+                                  (e.currentTarget as HTMLElement).style.borderColor = "#e2e8f0";
+                                }}
+                              >
+                                <Smartphone size={13} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
@@ -1972,49 +2261,63 @@ export function AdminPanel() {
           const cashRevenue = cashPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
 
           return (
-            <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
-              {/* Top Banner & Header */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+              {/* Top Banner / Header (Apple / Soft Modern Style) */}
               <div
                 style={{
                   background: "#ffffff",
-                  borderRadius: 20,
-                  border: "1px solid #e2e8f0",
-                  padding: "24px 28px",
+                  borderRadius: 16,
+                  border: "1px solid #f1f5f9",
+                  padding: "18px 24px",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
                   flexWrap: "wrap",
                   gap: 16,
-                  boxShadow: "0 2px 10px rgba(0,0,0,0.02)",
+                  boxShadow: "0 1px 3px rgba(15, 23, 42, 0.02)",
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   <div
                     style={{
-                      width: 44,
-                      height: 44,
+                      width: 40,
+                      height: 40,
                       borderRadius: 12,
-                      background: "#0f172a",
-                      color: "#ffffff",
+                      background: "#f8fafc",
+                      border: "1px solid #e2e8f0",
+                      color: "#334155",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      boxShadow: "0 2px 6px rgba(15, 23, 42, 0.12)",
                     }}
                   >
-                    <CreditCard size={20} />
+                    <CreditCard size={18} />
                   </div>
                   <div>
-                    <h2 style={{ fontSize: 20, fontWeight: 800, color: "#0f172a", margin: 0, letterSpacing: "-0.01em" }}>
-                      Subscription Payments Ledger
-                    </h2>
-                    <p style={{ fontSize: 13, color: "#64748b", margin: "3px 0 0" }}>
-                      Verified record of Xerox shop activations, renewals, UPI reference IDs & counter cash receipts.
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <h2 style={{ fontSize: 18, fontWeight: 700, color: "#0f172a", margin: 0, letterSpacing: "-0.01em" }}>
+                        Subscription Payments
+                      </h2>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          color: "#475569",
+                          background: "#f1f5f9",
+                          padding: "2px 8px",
+                          borderRadius: 6,
+                        }}
+                      >
+                        Ledger
+                      </span>
+                    </div>
+                    <p style={{ fontSize: 13, color: "#64748b", margin: "2px 0 0" }}>
+                      Verified activations, plan renewals, counter cash receipts & UPI references.
                     </p>
                   </div>
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <button
                     type="button"
                     onClick={() => {
@@ -2025,7 +2328,7 @@ export function AdminPanel() {
                       display: "inline-flex",
                       alignItems: "center",
                       gap: 6,
-                      padding: "9px 15px",
+                      padding: "8px 14px",
                       borderRadius: 10,
                       background: "#ffffff",
                       border: "1px solid #e2e8f0",
@@ -2033,10 +2336,10 @@ export function AdminPanel() {
                       fontWeight: 600,
                       color: "#475569",
                       cursor: "pointer",
-                      boxShadow: "0 1px 2px rgba(0, 0, 0, 0.03)",
+                      transition: "all 0.15s ease",
                     }}
                   >
-                    <RefreshCw size={14} />
+                    <RefreshCw size={13} />
                     <span>Sync</span>
                   </button>
 
@@ -2047,42 +2350,42 @@ export function AdminPanel() {
                       display: "inline-flex",
                       alignItems: "center",
                       gap: 6,
-                      padding: "9px 16px",
+                      padding: "8px 16px",
                       borderRadius: 10,
                       background: "#0f172a",
                       border: "1px solid #0f172a",
                       fontSize: 13,
-                      fontWeight: 700,
+                      fontWeight: 600,
                       color: "#ffffff",
                       cursor: "pointer",
-                      boxShadow: "0 2px 6px rgba(15, 23, 42, 0.15)",
+                      transition: "all 0.15s ease",
                     }}
                   >
-                    <Plus size={15} />
+                    <Plus size={14} />
                     <span>Assign & Collect New</span>
                   </button>
                 </div>
               </div>
 
-              {/* 4 Metric Cards (Stripe / Linear Aesthetic) */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 16 }}>
+              {/* 4 Compact Stat Cards (Apple Soft Modern Style) */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
                 {/* Total Volume */}
                 <div
                   style={{
                     background: "#ffffff",
-                    borderRadius: 16,
-                    border: "1px solid #e2e8f0",
-                    padding: "20px 22px",
-                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.03)",
+                    borderRadius: 14,
+                    border: "1px solid #f1f5f9",
+                    padding: "16px 18px",
+                    boxShadow: "0 1px 2px rgba(15, 23, 42, 0.02)",
                   }}
                 >
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  <div style={{ fontSize: 12, fontWeight: 500, color: "#64748b" }}>
                     Total Collected
                   </div>
-                  <div style={{ fontSize: 26, fontWeight: 800, color: "#0f172a", marginTop: 6, letterSpacing: "-0.02em" }}>
+                  <div style={{ fontSize: 24, fontWeight: 700, color: "#0f172a", marginTop: 4, letterSpacing: "-0.02em" }}>
                     ₹{totalRevenue.toLocaleString("en-IN")}
                   </div>
-                  <div style={{ fontSize: 12, color: "#15803d", fontWeight: 600, marginTop: 6, display: "flex", alignItems: "center", gap: 5 }}>
+                  <div style={{ fontSize: 12, color: "#16a34a", fontWeight: 500, marginTop: 4, display: "flex", alignItems: "center", gap: 5 }}>
                     <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#22c55e" }} />
                     <span>{subPaymentsList.length} total payments</span>
                   </div>
@@ -2092,19 +2395,19 @@ export function AdminPanel() {
                 <div
                   style={{
                     background: "#ffffff",
-                    borderRadius: 16,
-                    border: "1px solid #e2e8f0",
-                    padding: "20px 22px",
-                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.03)",
+                    borderRadius: 14,
+                    border: "1px solid #f1f5f9",
+                    padding: "16px 18px",
+                    boxShadow: "0 1px 2px rgba(15, 23, 42, 0.02)",
                   }}
                 >
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  <div style={{ fontSize: 12, fontWeight: 500, color: "#64748b" }}>
                     UPI Collections
                   </div>
-                  <div style={{ fontSize: 26, fontWeight: 800, color: "#0f172a", marginTop: 6, letterSpacing: "-0.02em" }}>
+                  <div style={{ fontSize: 24, fontWeight: 700, color: "#0f172a", marginTop: 4, letterSpacing: "-0.02em" }}>
                     ₹{upiRevenue.toLocaleString("en-IN")}
                   </div>
-                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 500, marginTop: 6 }}>
+                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 500, marginTop: 4 }}>
                     {upiPayments.length} online transfers
                   </div>
                 </div>
@@ -2113,19 +2416,19 @@ export function AdminPanel() {
                 <div
                   style={{
                     background: "#ffffff",
-                    borderRadius: 16,
-                    border: "1px solid #e2e8f0",
-                    padding: "20px 22px",
-                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.03)",
+                    borderRadius: 14,
+                    border: "1px solid #f1f5f9",
+                    padding: "16px 18px",
+                    boxShadow: "0 1px 2px rgba(15, 23, 42, 0.02)",
                   }}
                 >
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  <div style={{ fontSize: 12, fontWeight: 500, color: "#64748b" }}>
                     Cash Collected
                   </div>
-                  <div style={{ fontSize: 26, fontWeight: 800, color: "#0f172a", marginTop: 6, letterSpacing: "-0.02em" }}>
+                  <div style={{ fontSize: 24, fontWeight: 700, color: "#0f172a", marginTop: 4, letterSpacing: "-0.02em" }}>
                     ₹{cashRevenue.toLocaleString("en-IN")}
                   </div>
-                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 500, marginTop: 6 }}>
+                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 500, marginTop: 4 }}>
                     {cashPayments.length} counter payments
                   </div>
                 </div>
@@ -2134,170 +2437,179 @@ export function AdminPanel() {
                 <div
                   style={{
                     background: "#ffffff",
-                    borderRadius: 16,
-                    border: "1px solid #e2e8f0",
-                    padding: "20px 22px",
-                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.03)",
+                    borderRadius: 14,
+                    border: "1px solid #f1f5f9",
+                    padding: "16px 18px",
+                    boxShadow: "0 1px 2px rgba(15, 23, 42, 0.02)",
                   }}
                 >
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  <div style={{ fontSize: 12, fontWeight: 500, color: "#64748b" }}>
                     Avg. Subscription Value
                   </div>
-                  <div style={{ fontSize: 26, fontWeight: 800, color: "#0f172a", marginTop: 6, letterSpacing: "-0.02em" }}>
+                  <div style={{ fontSize: 24, fontWeight: 700, color: "#0f172a", marginTop: 4, letterSpacing: "-0.02em" }}>
                     ₹{subPaymentsList.length > 0 ? Math.round(totalRevenue / subPaymentsList.length).toLocaleString("en-IN") : "0"}
                   </div>
-                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 500, marginTop: 6 }}>
+                  <div style={{ fontSize: 12, color: "#64748b", fontWeight: 500, marginTop: 4 }}>
                     Per shop activation
                   </div>
                 </div>
               </div>
 
-              {/* Filters & Search Toolbar */}
+              {/* Unified Table Card with Integrated Search & Filter Header */}
               <div
                 style={{
                   background: "#ffffff",
-                  borderRadius: 18,
-                  border: "1px solid #e2e8f0",
-                  padding: "16px 20px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: 14,
-                  boxShadow: "0 2px 6px rgba(0,0,0,0.02)",
-                }}
-              >
-                {/* Search Bar */}
-                <div style={{ position: "relative", minWidth: 280, flex: 1 }}>
-                  <Search
-                    size={16}
-                    style={{ position: "absolute", left: 14, top: "50%", transform: "translateY(-50%)", color: "#94a3b8" }}
-                  />
-                  <input
-                    type="text"
-                    value={paymentSearchQuery}
-                    onChange={(e) => setPaymentSearchQuery(e.target.value)}
-                    placeholder="Search by shop name, shop ID, reference ID, owner..."
-                    style={{
-                      width: "100%",
-                      padding: "10px 14px 10px 38px",
-                      borderRadius: 10,
-                      border: "1px solid #e2e8f0",
-                      background: "#f8fafc",
-                      fontSize: 13,
-                      outline: "none",
-                      color: "#0f172a",
-                    }}
-                  />
-                  {paymentSearchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setPaymentSearchQuery("")}
-                      style={{
-                        position: "absolute",
-                        right: 12,
-                        top: "50%",
-                        transform: "translateY(-50%)",
-                        background: "none",
-                        border: "none",
-                        color: "#94a3b8",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
-
-                {/* Filter Pills */}
-                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                  {/* Method Filter */}
-                  <div style={{ display: "flex", background: "#f1f5f9", padding: 3, borderRadius: 10, border: "1px solid #e2e8f0" }}>
-                    {(["ALL", "UPI", "CASH"] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setPaymentMethodFilter(m)}
-                        style={{
-                          padding: "6px 12px",
-                          borderRadius: 8,
-                          border: "none",
-                          fontSize: 12,
-                          fontWeight: 700,
-                          cursor: "pointer",
-                          background: paymentMethodFilter === m ? "#ffffff" : "transparent",
-                          color: paymentMethodFilter === m ? "#0f172a" : "#64748b",
-                          boxShadow: paymentMethodFilter === m ? "0 1px 4px rgba(0,0,0,0.06)" : "none",
-                          transition: "all 0.15s ease",
-                        }}
-                      >
-                        {m === "ALL" ? "All Methods" : m}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Cycle Filter */}
-                  <div style={{ display: "flex", background: "#f1f5f9", padding: 3, borderRadius: 10, border: "1px solid #e2e8f0" }}>
-                    {(["ALL", "MONTHLY", "YEARLY"] as const).map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() => setPaymentCycleFilter(c)}
-                        style={{
-                          padding: "6px 12px",
-                          borderRadius: 8,
-                          border: "none",
-                          fontSize: 12,
-                          fontWeight: 700,
-                          cursor: "pointer",
-                          background: paymentCycleFilter === c ? "#ffffff" : "transparent",
-                          color: paymentCycleFilter === c ? "#0f172a" : "#64748b",
-                          boxShadow: paymentCycleFilter === c ? "0 1px 4px rgba(0,0,0,0.06)" : "none",
-                          transition: "all 0.15s ease",
-                        }}
-                      >
-                        {c === "ALL" ? "All Cycles" : c.charAt(0) + c.slice(1).toLowerCase()}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Transactions Ledger Table */}
-              <div
-                style={{
-                  background: "#ffffff",
-                  borderRadius: 20,
-                  border: "1px solid #e2e8f0",
+                  borderRadius: 16,
+                  border: "1px solid #f1f5f9",
                   overflow: "hidden",
-                  boxShadow: "0 2px 10px rgba(0,0,0,0.02)",
+                  boxShadow: "0 1px 3px rgba(15, 23, 42, 0.02)",
                 }}
               >
+                {/* Integrated Search & Filter Header */}
+                <div
+                  style={{
+                    padding: "14px 18px",
+                    borderBottom: "1px solid #f1f5f9",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: 12,
+                    background: "#ffffff",
+                  }}
+                >
+                  {/* Search Input */}
+                  <div style={{ position: "relative", minWidth: 260, flex: 1 }}>
+                    <Search
+                      size={15}
+                      style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#94a3b8" }}
+                    />
+                    <input
+                      type="text"
+                      value={paymentSearchQuery}
+                      onChange={(e) => setPaymentSearchQuery(e.target.value)}
+                      placeholder="Search shop, ID, owner, ref..."
+                      style={{
+                        width: "100%",
+                        padding: "8px 12px 8px 34px",
+                        borderRadius: 10,
+                        border: "1px solid #e2e8f0",
+                        background: "#f8fafc",
+                        fontSize: 13,
+                        outline: "none",
+                        color: "#0f172a",
+                        transition: "all 0.15s ease",
+                      }}
+                      onFocus={(e) => {
+                        e.target.style.background = "#ffffff";
+                        e.target.style.borderColor = "#cbd5e1";
+                      }}
+                      onBlur={(e) => {
+                        e.target.style.background = "#f8fafc";
+                        e.target.style.borderColor = "#e2e8f0";
+                      }}
+                    />
+                    {paymentSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentSearchQuery("")}
+                        style={{
+                          position: "absolute",
+                          right: 10,
+                          top: "50%",
+                          transform: "translateY(-50%)",
+                          background: "none",
+                          border: "none",
+                          color: "#94a3b8",
+                          cursor: "pointer",
+                          padding: 2,
+                        }}
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Filter Pills (Apple Segmented Style) */}
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    {/* Method Filter */}
+                    <div style={{ display: "flex", background: "#f1f5f9", padding: 2.5, borderRadius: 9 }}>
+                      {(["ALL", "UPI", "CASH"] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setPaymentMethodFilter(m)}
+                          style={{
+                            padding: "5px 11px",
+                            borderRadius: 7,
+                            border: "none",
+                            fontSize: 12,
+                            fontWeight: paymentMethodFilter === m ? 600 : 500,
+                            cursor: "pointer",
+                            background: paymentMethodFilter === m ? "#ffffff" : "transparent",
+                            color: paymentMethodFilter === m ? "#0f172a" : "#64748b",
+                            boxShadow: paymentMethodFilter === m ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
+                            transition: "all 0.15s ease",
+                          }}
+                        >
+                          {m === "ALL" ? "All Methods" : m}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Cycle Filter */}
+                    <div style={{ display: "flex", background: "#f1f5f9", padding: 2.5, borderRadius: 9 }}>
+                      {(["ALL", "MONTHLY", "YEARLY"] as const).map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setPaymentCycleFilter(c)}
+                          style={{
+                            padding: "5px 11px",
+                            borderRadius: 7,
+                            border: "none",
+                            fontSize: 12,
+                            fontWeight: paymentCycleFilter === c ? 600 : 500,
+                            cursor: "pointer",
+                            background: paymentCycleFilter === c ? "#ffffff" : "transparent",
+                            color: paymentCycleFilter === c ? "#0f172a" : "#64748b",
+                            boxShadow: paymentCycleFilter === c ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
+                            transition: "all 0.15s ease",
+                          }}
+                        >
+                          {c === "ALL" ? "All Cycles" : c.charAt(0) + c.slice(1).toLowerCase()}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Transactions Ledger Table */}
                 {filteredPayments.length === 0 ? (
-                  <div style={{ padding: "48px 24px", textAlign: "center" }}>
+                  <div style={{ padding: "44px 20px", textAlign: "center" }}>
                     <div
                       style={{
-                        width: 56,
-                        height: 56,
+                        width: 48,
+                        height: 48,
                         borderRadius: "50%",
                         background: "#f8fafc",
                         color: "#94a3b8",
                         display: "inline-flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        marginBottom: 14,
-                        border: "1px solid #e2e8f0",
+                        marginBottom: 12,
+                        border: "1px solid #f1f5f9",
                       }}
                     >
-                      <CreditCard size={26} />
+                      <CreditCard size={22} />
                     </div>
-                    <h3 style={{ fontSize: 16, fontWeight: 800, color: "#0f172a", margin: "0 0 6px" }}>
+                    <h3 style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", margin: "0 0 4px" }}>
                       No payment records found
                     </h3>
-                    <p style={{ fontSize: 13, color: "#64748b", maxWidth: 420, margin: "0 auto 18px" }}>
+                    <p style={{ fontSize: 13, color: "#64748b", maxWidth: 380, margin: "0 auto 16px" }}>
                       {paymentSearchQuery || paymentMethodFilter !== "ALL" || paymentCycleFilter !== "ALL"
-                        ? "No payments match your active filters. Try clearing your search query or filter pills."
-                        : "No subscription payments have been recorded yet. Assign a plan to any shop in the Users tab to log payment details here."}
+                        ? "No payments match your active filters. Try resetting search or filter toggles."
+                        : "No subscription payments recorded yet. Assign a plan to any Xerox shop to log details here."}
                     </p>
                     {(paymentSearchQuery || paymentMethodFilter !== "ALL" || paymentCycleFilter !== "ALL") && (
                       <button
@@ -2308,12 +2620,12 @@ export function AdminPanel() {
                           setPaymentCycleFilter("ALL");
                         }}
                         style={{
-                          padding: "8px 16px",
+                          padding: "6px 14px",
                           borderRadius: 8,
                           background: "#f1f5f9",
-                          border: "1px solid #e2e8f0",
+                          border: "none",
                           fontSize: 12,
-                          fontWeight: 700,
+                          fontWeight: 600,
                           color: "#475569",
                           cursor: "pointer",
                         }}
@@ -2326,27 +2638,30 @@ export function AdminPanel() {
                   <div style={{ overflowX: "auto" }}>
                     <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
                       <thead>
-                        <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
-                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                        <tr style={{ background: "#fafbfc", borderBottom: "1px solid #f1f5f9" }}>
+                          <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
                             Date
                           </th>
-                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                            Shop & Shop ID
+                          <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                            Shop & ID
                           </th>
-                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                          <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
                             Owner / User
                           </th>
-                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                            Subscription Plan
+                          <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                            Plan
                           </th>
-                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                          <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
                             Method & Reference
                           </th>
-                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", textAlign: "right" }}>
-                            Amount (₹)
+                          <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em", textAlign: "right" }}>
+                            Amount
                           </th>
-                          <th style={{ padding: "14px 18px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", textAlign: "center" }}>
+                          <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em", textAlign: "center" }}>
                             Status
+                          </th>
+                          <th style={{ padding: "12px 18px", fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em", textAlign: "right" }}>
+                            Actions
                           </th>
                         </tr>
                       </thead>
@@ -2371,59 +2686,46 @@ export function AdminPanel() {
                             <tr
                               key={p.id}
                               style={{
-                                borderBottom: "1px solid #f1f5f9",
+                                borderBottom: "1px solid #f8fafc",
                                 transition: "background 0.15s ease",
                               }}
                               onMouseEnter={(e) => {
-                                (e.currentTarget as HTMLElement).style.background = "#f8fafc";
+                                (e.currentTarget as HTMLElement).style.background = "#fcfdfd";
                               }}
                               onMouseLeave={(e) => {
                                 (e.currentTarget as HTMLElement).style.background = "transparent";
                               }}
                             >
                               {/* Date */}
-                              <td style={{ padding: "16px 18px", fontSize: 13, color: "#64748b", whiteSpace: "nowrap" }}>
-                                <div style={{ fontWeight: 700, color: "#0f172a" }}>{formattedDate}</div>
-                                <div style={{ fontSize: 11, color: "#94a3b8", fontFamily: "ui-monospace, monospace" }}>{p.id.slice(0, 14)}...</div>
+                              <td style={{ padding: "14px 18px", fontSize: 13, whiteSpace: "nowrap" }}>
+                                <div style={{ fontWeight: 600, color: "#0f172a" }}>{formattedDate}</div>
+                                <div style={{ fontSize: 11, color: "#94a3b8", fontFamily: "ui-monospace, monospace" }}>
+                                  {p.id.slice(0, 12)}
+                                </div>
                               </td>
 
-                              {/* Shop Name & Shop ID */}
-                              <td style={{ padding: "16px 18px" }}>
-                                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                                  <span style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+                              {/* Shop Name & Shop ID (Cleaned up, no clunky box) */}
+                              <td style={{ padding: "14px 18px" }}>
+                                <div>
+                                  <div style={{ fontSize: 13, fontWeight: 600, color: "#0f172a" }}>
                                     {p.shopName || "PrintFlow Shop"}
-                                  </span>
+                                  </div>
                                   <div
                                     style={{
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      gap: 5,
-                                      background: "#f8fafc",
-                                      border: "1px solid #e2e8f0",
-                                      padding: "2px 7px",
-                                      borderRadius: 6,
+                                      fontSize: 11,
+                                      color: "#64748b",
+                                      fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                                      marginTop: 2,
                                     }}
                                   >
-                                    <span style={{ fontSize: 9, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                                      Shop ID
-                                    </span>
-                                    <code
-                                      style={{
-                                        fontSize: 11,
-                                        fontWeight: 700,
-                                        color: "#0f172a",
-                                        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                                      }}
-                                    >
-                                      {p.shopId}
-                                    </code>
+                                    {p.shopId}
                                   </div>
                                 </div>
                               </td>
 
                               {/* Owner */}
-                              <td style={{ padding: "16px 18px" }}>
-                                <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                              <td style={{ padding: "14px 18px" }}>
+                                <div style={{ fontSize: 13, fontWeight: 600, color: "#0f172a" }}>
                                   {p.userName || "Shop Owner"}
                                 </div>
                                 <div style={{ fontSize: 12, color: "#64748b" }}>
@@ -2431,46 +2733,45 @@ export function AdminPanel() {
                                 </div>
                               </td>
 
-                              {/* Plan & Cycle */}
-                              <td style={{ padding: "16px 18px" }}>
+                              {/* Plan & Cycle (Clean minimal tags) */}
+                              <td style={{ padding: "14px 18px" }}>
                                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                  <span style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>
+                                  <span style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
                                     {displayPlanName}
                                   </span>
                                   <span
                                     style={{
                                       fontSize: 10,
-                                      fontWeight: 800,
-                                      textTransform: "uppercase",
-                                      padding: "2px 7px",
+                                      fontWeight: 600,
+                                      padding: "2px 6px",
                                       borderRadius: 5,
                                       background: p.billingCycle === "YEARLY" ? "#eff6ff" : "#f1f5f9",
                                       color: p.billingCycle === "YEARLY" ? "#1d4ed8" : "#475569",
-                                      border: p.billingCycle === "YEARLY" ? "1px solid #bfdbfe" : "1px solid #e2e8f0",
                                     }}
                                   >
-                                    {p.billingCycle}
+                                    {p.billingCycle.toLowerCase()}
                                   </span>
                                 </div>
                               </td>
 
-                              {/* Method & Ref */}
-                              <td style={{ padding: "16px 18px" }}>
+                              {/* Method & Ref (Clean, easy-copy) */}
+                              <td style={{ padding: "14px 18px" }}>
                                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                                   <span
                                     style={{
                                       fontSize: 11,
-                                      fontWeight: 800,
-                                      padding: "3px 8px",
+                                      fontWeight: 600,
+                                      padding: "2px 7px",
                                       borderRadius: 6,
-                                      background: p.paymentMethod === "UPI" ? "#e0e7ff" : "#fef3c7",
-                                      color: p.paymentMethod === "UPI" ? "#3730a3" : "#92400e",
+                                      background: p.paymentMethod === "UPI" ? "#eef2ff" : "#fef3c7",
+                                      color: p.paymentMethod === "UPI" ? "#4338ca" : "#92400e",
                                     }}
                                   >
                                     {p.paymentMethod}
                                   </span>
                                   {p.referenceId ? (
-                                    <span
+                                    <button
+                                      type="button"
                                       title="Click to copy Reference ID"
                                       onClick={() => {
                                         navigator.clipboard?.writeText(p.referenceId || "");
@@ -2480,19 +2781,25 @@ export function AdminPanel() {
                                         fontSize: 11,
                                         fontFamily: "ui-monospace, monospace",
                                         color: "#475569",
-                                        background: "#f8fafc",
-                                        border: "1px solid #e2e8f0",
-                                        padding: "2px 6px",
-                                        borderRadius: 6,
+                                        background: "transparent",
+                                        border: "none",
+                                        padding: "2px 4px",
+                                        borderRadius: 4,
                                         cursor: "pointer",
                                         display: "inline-flex",
                                         alignItems: "center",
                                         gap: 4,
                                       }}
+                                      onMouseEnter={(e) => {
+                                        (e.currentTarget as HTMLElement).style.background = "#f1f5f9";
+                                      }}
+                                      onMouseLeave={(e) => {
+                                        (e.currentTarget as HTMLElement).style.background = "transparent";
+                                      }}
                                     >
                                       <span>Ref: {p.referenceId}</span>
-                                      <Copy size={10} />
-                                    </span>
+                                      <Copy size={11} color="#94a3b8" />
+                                    </button>
                                   ) : (
                                     <span style={{ fontSize: 11, color: "#94a3b8" }}>Direct entry</span>
                                   )}
@@ -2500,13 +2807,13 @@ export function AdminPanel() {
                               </td>
 
                               {/* Amount */}
-                              <td style={{ padding: "16px 18px", textAlign: "right" }}>
+                              <td style={{ padding: "14px 18px", textAlign: "right" }}>
                                 <div
                                   style={{
-                                    fontSize: 15,
-                                    fontWeight: 800,
+                                    fontSize: 14,
+                                    fontWeight: 700,
                                     color: "#0f172a",
-                                    letterSpacing: "-0.01em",
+                                    fontVariantNumeric: "tabular-nums",
                                   }}
                                 >
                                   ₹{p.amount.toLocaleString("en-IN")}
@@ -2514,24 +2821,91 @@ export function AdminPanel() {
                               </td>
 
                               {/* Status */}
-                              <td style={{ padding: "16px 18px", textAlign: "center" }}>
+                              <td style={{ padding: "14px 18px", textAlign: "center" }}>
                                 <span
                                   style={{
                                     display: "inline-flex",
                                     alignItems: "center",
                                     gap: 5,
-                                    padding: "3px 10px",
+                                    padding: "3px 9px",
                                     borderRadius: 999,
                                     fontSize: 11,
-                                    fontWeight: 700,
+                                    fontWeight: 600,
                                     background: "#f0fdf4",
                                     color: "#15803d",
-                                    border: "1px solid #bbf7d0",
                                   }}
                                 >
-                                  <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#22c55e" }} />
+                                  <span style={{ width: 5, height: 5, borderRadius: "50%", background: "#22c55e" }} />
                                   <span>Paid</span>
                                 </span>
+                              </td>
+
+                              {/* Quick Actions (Receipt & Copy) */}
+                              <td style={{ padding: "14px 18px", textAlign: "right" }}>
+                                <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedPaymentForReceipt(p)}
+                                    title="View verified receipt details"
+                                    style={{
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 4,
+                                      padding: "5px 9px",
+                                      borderRadius: 7,
+                                      background: "#f8fafc",
+                                      border: "1px solid #e2e8f0",
+                                      fontSize: 11,
+                                      fontWeight: 600,
+                                      color: "#334155",
+                                      cursor: "pointer",
+                                      transition: "all 0.15s ease",
+                                    }}
+                                    onMouseEnter={(e) => {
+                                      (e.currentTarget as HTMLElement).style.background = "#ffffff";
+                                      (e.currentTarget as HTMLElement).style.borderColor = "#cbd5e1";
+                                    }}
+                                    onMouseLeave={(e) => {
+                                      (e.currentTarget as HTMLElement).style.background = "#f8fafc";
+                                      (e.currentTarget as HTMLElement).style.borderColor = "#e2e8f0";
+                                    }}
+                                  >
+                                    <FileText size={12} />
+                                    <span>Receipt</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const text = `PrintFlow Payment Receipt\nShop: ${p.shopName} (${p.shopId})\nAmount: ₹${p.amount}\nPlan: ${p.planName} (${p.billingCycle})\nMethod: ${p.paymentMethod}${p.referenceId ? `\nRef: ${p.referenceId}` : ""}\nDate: ${p.paymentDate}\nTxID: ${p.id}`;
+                                      navigator.clipboard?.writeText(text);
+                                      showToast("Copied payment details to clipboard!");
+                                    }}
+                                    title="Copy transaction summary"
+                                    style={{
+                                      width: 26,
+                                      height: 26,
+                                      borderRadius: 7,
+                                      background: "#f8fafc",
+                                      border: "1px solid #e2e8f0",
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      color: "#64748b",
+                                      cursor: "pointer",
+                                    }}
+                                    onMouseEnter={(e) => {
+                                      (e.currentTarget as HTMLElement).style.background = "#ffffff";
+                                      (e.currentTarget as HTMLElement).style.color = "#0f172a";
+                                    }}
+                                    onMouseLeave={(e) => {
+                                      (e.currentTarget as HTMLElement).style.background = "#f8fafc";
+                                      (e.currentTarget as HTMLElement).style.color = "#64748b";
+                                    }}
+                                  >
+                                    <Copy size={12} />
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           );
@@ -2577,7 +2951,7 @@ export function AdminPanel() {
       </main>
 
       {/* ════════ DRAWER: USER DETAILS & SUBSCRIPTION MANAGEMENT (SLIDE-OVER) ════════ */}
-      {selectedUserForDetails && (
+      {selectedUserForDetails && !showAssignPlanModal && (
         <div
           style={{
             position: "fixed",
@@ -2595,7 +2969,7 @@ export function AdminPanel() {
           <div
             style={{
               background: "#ffffff",
-              maxWidth: 450,
+              maxWidth: 500,
               width: "100%",
               height: "100%",
               boxShadow: "-12px 0 40px rgba(0, 0, 0, 0.15)",
@@ -3133,8 +3507,11 @@ export function AdminPanel() {
                   <button
                     type="button"
                     onClick={() => {
+                      const userToAssign = selectedUserForDetails;
+                      setSelectedUserForDetails(null);
+                      setAssignPlanUser(userToAssign);
                       const paidOnly = plansList.filter((p) => p.price > 0 && !p.id.toLowerCase().includes("trial") && !p.name.toLowerCase().includes("trial"));
-                      const initialPlan = paidOnly.find((p) => p.id === selectedUserForDetails.subscriptionPlanId) || paidOnly[0] || plansList[0];
+                      const initialPlan = paidOnly.find((p) => p.id === userToAssign.subscriptionPlanId) || paidOnly[0] || plansList[0];
                       const initialPlanId = initialPlan ? initialPlan.id : "plan_pro_monthly";
                       setAssignPlanId(initialPlanId);
                       setAssignBillingCycle("MONTHLY");
@@ -3308,128 +3685,135 @@ export function AdminPanel() {
       )}
 
       {/* ════════ MODAL: ASSIGN PLAN & PAY (SCREENSHOT 2 AESTHETIC) ════════ */}
-      {showAssignPlanModal && selectedUserForDetails && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(15, 23, 42, 0.55)",
-            backdropFilter: "blur(8px)",
-            zIndex: 110,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 20,
-          }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowAssignPlanModal(false);
-          }}
-        >
+      {showAssignPlanModal && (assignPlanUser || selectedUserForDetails) && (() => {
+        const targetUser = (assignPlanUser || selectedUserForDetails)!;
+        const closeAssignModal = () => {
+          setShowAssignPlanModal(false);
+          setAssignPlanUser(null);
+        };
+
+        return (
           <div
             style={{
-              background: "#ffffff",
-              borderRadius: 24,
-              maxWidth: 480,
-              width: "100%",
-              boxShadow: "0 25px 60px -12px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.05)",
-              overflow: "hidden",
+              position: "fixed",
+              inset: 0,
+              background: "rgba(15, 23, 42, 0.55)",
+              backdropFilter: "blur(8px)",
+              zIndex: 110,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 20,
+            }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) closeAssignModal();
             }}
           >
-            {/* Modal Header */}
-            <div style={{ padding: "20px 24px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <div style={{ width: 34, height: 34, borderRadius: 10, background: "#f8fafc", color: "#0f172a", display: "flex", alignItems: "center", justifyContent: "center", border: "1px solid #e2e8f0" }}>
-                  <CreditCard size={18} />
+            <div
+              style={{
+                background: "#ffffff",
+                borderRadius: 24,
+                maxWidth: 480,
+                width: "100%",
+                boxShadow: "0 25px 60px -12px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.05)",
+                overflow: "hidden",
+              }}
+            >
+              {/* Modal Header */}
+              <div style={{ padding: "20px 24px", borderBottom: "1px solid #f1f5f9", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <div style={{ width: 34, height: 34, borderRadius: 10, background: "#f8fafc", color: "#0f172a", display: "flex", alignItems: "center", justifyContent: "center", border: "1px solid #e2e8f0" }}>
+                    <CreditCard size={18} />
+                  </div>
+                  <h3 style={{ fontSize: 17, fontWeight: 800, margin: 0, color: "#0f172a" }}>
+                    Assign Plan & Pay
+                  </h3>
                 </div>
-                <h3 style={{ fontSize: 17, fontWeight: 800, margin: 0, color: "#0f172a" }}>
-                  Assign Plan & Pay
-                </h3>
+                <button
+                  type="button"
+                  onClick={closeAssignModal}
+                  style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "50%", width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "#64748b" }}
+                >
+                  <X size={15} />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowAssignPlanModal(false)}
-                style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "50%", width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "#64748b" }}
-              >
-                <X size={15} />
-              </button>
-            </div>
 
-            {/* Modal Content */}
-            <div style={{ padding: "20px 24px" }}>
-              {/* Shop & User Info Banner with Real Firebase Shop ID */}
-              {(() => {
-                const userShop = getUserShop(selectedUserForDetails) || shopsList.find((s) => s.ownerId === selectedUserForDetails.id || s.id === selectedUserForDetails.printCenterId);
-                const realShopId = userShop?.id || selectedUserForDetails.printCenterId || `shop_${selectedUserForDetails.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 10)}`;
-                const realShopName = userShop?.name || `${selectedUserForDetails.fullName}'s Print Hub`;
+              {/* Modal Content */}
+              <div style={{ padding: "20px 24px" }}>
+                {/* Shop & User Info Banner with Real Firebase Shop ID */}
+                {(() => {
+                  const userShop = getUserShop(targetUser) || shopsList.find((s) => s.ownerId === targetUser.id || s.id === targetUser.printCenterId);
+                  const realShopId = userShop?.id || targetUser.printCenterId || `shop_${targetUser.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 10)}`;
+                  const realShopName = userShop?.name || `${targetUser.fullName}'s Print Hub`;
 
-                return (
-                  <div
-                    style={{
-                      background: "#f8fafc",
-                      borderRadius: 14,
-                      border: "1px solid #e2e8f0",
-                      padding: "14px 16px",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 14,
-                      marginBottom: 18,
-                    }}
-                  >
+                  return (
                     <div
                       style={{
-                        width: 40,
-                        height: 40,
-                        borderRadius: 10,
-                        background: "#0f172a",
-                        color: "#ffffff",
+                        background: "#f8fafc",
+                        borderRadius: 14,
+                        border: "1px solid #e2e8f0",
+                        padding: "14px 16px",
                         display: "flex",
                         alignItems: "center",
-                        justifyContent: "center",
-                        flexShrink: 0,
-                        boxShadow: "0 2px 6px rgba(15, 23, 42, 0.12)",
+                        gap: 14,
+                        marginBottom: 18,
                       }}
                     >
-                      <Store size={18} strokeWidth={2.2} />
-                    </div>
-                    <div style={{ overflow: "hidden", flex: 1 }}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                        <span style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
-                          {realShopName}
-                        </span>
-                        <div
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 5,
-                            background: "#ffffff",
-                            border: "1px solid #cbd5e1",
-                            padding: "2px 8px",
-                            borderRadius: 6,
-                            boxShadow: "0 1px 2px rgba(0,0,0,0.03)",
-                          }}
-                        >
-                          <span style={{ fontSize: 9, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                            Shop ID
+                      <div
+                        style={{
+                          width: 40,
+                          height: 40,
+                          borderRadius: 10,
+                          background: "#0f172a",
+                          color: "#ffffff",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flexShrink: 0,
+                          boxShadow: "0 2px 6px rgba(15, 23, 42, 0.12)",
+                        }}
+                      >
+                        <Store size={18} strokeWidth={2.2} />
+                      </div>
+                      <div style={{ overflow: "hidden", flex: 1 }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                          <span style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+                            {realShopName}
                           </span>
-                          <code
+                          <div
                             style={{
-                              fontSize: 11,
-                              fontWeight: 800,
-                              color: "#0f172a",
-                              fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: 5,
+                              background: "#ffffff",
+                              border: "1px solid #cbd5e1",
+                              padding: "2px 8px",
+                              borderRadius: 6,
+                              boxShadow: "0 1px 2px rgba(0,0,0,0.03)",
                             }}
                           >
-                            {realShopId}
-                          </code>
+                            <span style={{ fontSize: 9, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                              Shop ID
+                            </span>
+                            <code
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 800,
+                                color: "#0f172a",
+                                fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                              }}
+                            >
+                              {realShopId}
+                            </code>
+                          </div>
+                        </div>
+                        <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}>
+                          Owner: {targetUser.fullName || "Owner"} ({targetUser.email})
                         </div>
                       </div>
-                      <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}>
-                        Owner: {selectedUserForDetails.fullName || "Owner"} ({selectedUserForDetails.email})
-                      </div>
                     </div>
-                  </div>
-                );
-              })()}
+                  );
+                })()}
 
               {/* Select Plan Dropdown */}
               {(() => {
@@ -3687,102 +4071,103 @@ export function AdminPanel() {
                       </div>
                     </div>
 
-                    {/* Action Buttons matching Screenshot 2 */}
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10, paddingTop: 14, borderTop: "1px solid #f1f5f9" }}>
-                      <button
-                        type="button"
-                        onClick={() => setShowAssignPlanModal(false)}
-                        style={{
-                          padding: "10px 18px",
-                          borderRadius: 10,
-                          background: "#ffffff",
-                          border: "1px solid #e2e8f0",
-                          color: "#475569",
-                          fontSize: 13,
-                          fontWeight: 700,
-                          cursor: "pointer",
-                        }}
-                      >
-                        Cancel
-                      </button>
+                      {/* Action Buttons matching Screenshot 2 */}
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10, paddingTop: 14, borderTop: "1px solid #f1f5f9" }}>
+                        <button
+                          type="button"
+                          onClick={closeAssignModal}
+                          style={{
+                            padding: "10px 18px",
+                            borderRadius: 10,
+                            background: "#ffffff",
+                            border: "1px solid #e2e8f0",
+                            color: "#475569",
+                            fontSize: 13,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Cancel
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const durationDays = assignBillingCycle === "YEARLY" ? 365 : 30;
-                          const currentExp = selectedUserForDetails.subscriptionEndsAt || selectedUserForDetails.trialEndsAt;
-                          const baseDate = currentExp && new Date(currentExp) > new Date() ? new Date(currentExp) : new Date();
-                          baseDate.setDate(baseDate.getDate() + durationDays);
-                          const targetIso = baseDate.toISOString();
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const durationDays = assignBillingCycle === "YEARLY" ? 365 : 30;
+                            const currentExp = targetUser.subscriptionEndsAt || targetUser.trialEndsAt;
+                            const baseDate = currentExp && new Date(currentExp) > new Date() ? new Date(currentExp) : new Date();
+                            baseDate.setDate(baseDate.getDate() + durationDays);
+                            const targetIso = baseDate.toISOString();
 
-                          const note = `Plan assigned: ${currentPlan?.name || "Plan"} (${assignBillingCycle}) via ${assignPaymentMethod}${
-                            assignPaymentRef ? ` [Ref: ${assignPaymentRef}]` : ""
-                          } (₹${assignPaymentAmount}) on ${assignPaymentDate}`;
+                            const note = `Plan assigned: ${currentPlan?.name || "Plan"} (${assignBillingCycle}) via ${assignPaymentMethod}${
+                              assignPaymentRef ? ` [Ref: ${assignPaymentRef}]` : ""
+                            } (₹${assignPaymentAmount}) on ${assignPaymentDate}`;
 
-                          await handleUpdateUserSubscription(
-                            selectedUserForDetails,
-                            "ACTIVE",
-                            assignPlanId,
-                            targetIso,
-                            note
-                          );
+                            await handleUpdateUserSubscription(
+                              targetUser,
+                              "ACTIVE",
+                              assignPlanId,
+                              targetIso,
+                              note
+                            );
 
-                          // Record payment transaction into Payments Ledger
-                          const userShop = getUserShop(selectedUserForDetails) || shopsList.find((s) => s.ownerId === selectedUserForDetails.id || s.id === selectedUserForDetails.printCenterId);
-                          const realShopId = userShop?.id || selectedUserForDetails.printCenterId || `shop_${selectedUserForDetails.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 10)}`;
-                          const realShopName = userShop?.name || `${selectedUserForDetails.fullName}'s Print Hub`;
+                            // Record payment transaction into Payments Ledger
+                            const userShop = getUserShop(targetUser) || shopsList.find((s) => s.ownerId === targetUser.id || s.id === targetUser.printCenterId);
+                            const realShopId = userShop?.id || targetUser.printCenterId || `shop_${targetUser.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 10)}`;
+                            const realShopName = userShop?.name || `${targetUser.fullName}'s Print Hub`;
 
-                          const paymentRecord: SubscriptionPayment = {
-                            id: `sub_pay_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-                            shopId: realShopId,
-                            shopName: realShopName,
-                            userId: selectedUserForDetails.id,
-                            userEmail: selectedUserForDetails.email || "",
-                            userName: selectedUserForDetails.fullName || "Shop Owner",
-                            planId: assignPlanId,
-                            planName: currentPlan?.name || "Pro Plan",
-                            billingCycle: assignBillingCycle,
-                            paymentMethod: assignPaymentMethod,
-                            amount: assignPaymentAmount,
-                            paymentDate: assignPaymentDate || new Date().toISOString().split("T")[0],
-                            referenceId: assignPaymentRef.trim() || undefined,
-                            status: "PAID",
-                            createdAt: new Date().toISOString(),
-                          };
+                            const paymentRecord: SubscriptionPayment = {
+                              id: `sub_pay_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+                              shopId: realShopId,
+                              shopName: realShopName,
+                              userId: targetUser.id,
+                              userEmail: targetUser.email || "",
+                              userName: targetUser.fullName || "Shop Owner",
+                              planId: assignPlanId,
+                              planName: currentPlan?.name || "Pro Plan",
+                              billingCycle: assignBillingCycle,
+                              paymentMethod: assignPaymentMethod,
+                              amount: assignPaymentAmount,
+                              paymentDate: assignPaymentDate || new Date().toISOString().split("T")[0],
+                              referenceId: assignPaymentRef.trim() || undefined,
+                              status: "PAID",
+                              createdAt: new Date().toISOString(),
+                            };
 
-                          saveSubscriptionPayment(paymentRecord);
-                          saveSubscriptionPaymentToDB(paymentRecord).catch(console.warn);
-                          setSubPaymentsList((prev) => [paymentRecord, ...prev.filter((p) => p.id !== paymentRecord.id)]);
+                            saveSubscriptionPayment(paymentRecord);
+                            saveSubscriptionPaymentToDB(paymentRecord).catch(console.warn);
+                            setSubPaymentsList((prev) => [paymentRecord, ...prev.filter((p) => p.id !== paymentRecord.id)]);
 
-                          setShowAssignPlanModal(false);
-                          showToast(`Activated ${currentPlan?.name || "plan"} & recorded ₹${assignPaymentAmount} payment!`);
-                        }}
-                        style={{
-                          padding: "11px 22px",
-                          borderRadius: 10,
-                          background: "#0f172a",
-                          color: "#ffffff",
-                          fontSize: 13,
-                          fontWeight: 800,
-                          border: "none",
-                          cursor: "pointer",
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 6,
-                          boxShadow: "0 4px 12px rgba(15, 23, 42, 0.25)",
-                        }}
-                      >
-                        <Check size={15} strokeWidth={2.5} />
-                        <span>Activate Plan</span>
-                      </button>
-                    </div>
-                  </>
-                );
-              })()}
+                            closeAssignModal();
+                            showToast(`Activated ${currentPlan?.name || "plan"} & recorded ₹${assignPaymentAmount} payment!`);
+                          }}
+                          style={{
+                            padding: "11px 22px",
+                            borderRadius: 10,
+                            background: "#0f172a",
+                            color: "#ffffff",
+                            fontSize: 13,
+                            fontWeight: 800,
+                            border: "none",
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 6,
+                            boxShadow: "0 4px 12px rgba(15, 23, 42, 0.25)",
+                          }}
+                        >
+                          <Check size={15} strokeWidth={2.5} />
+                          <span>Activate Plan</span>
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ════════ MODAL: OUTREACH TO USER / XEROX OWNER ════════ */}
       {selectedUserForOutreach && (
@@ -4464,6 +4849,293 @@ export function AdminPanel() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* ════════ MODAL: PAYMENT RECEIPT DETAILS (APPLE / SOFT MODERN) ════════ */}
+      {selectedPaymentForReceipt && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.4)",
+            backdropFilter: "blur(10px)",
+            zIndex: 110,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+          onClick={() => setSelectedPaymentForReceipt(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "#ffffff",
+              borderRadius: "20px",
+              maxWidth: 480,
+              width: "100%",
+              boxShadow: "0 25px 60px -15px rgba(15, 23, 42, 0.25), 0 0 0 1px rgba(15, 23, 42, 0.05)",
+              overflow: "hidden",
+            }}
+          >
+            {/* Modal Header */}
+            <div
+              style={{
+                padding: "20px 24px",
+                borderBottom: "1px solid #f1f5f9",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    color: "#0f172a",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <FileText size={18} />
+                </div>
+                <div>
+                  <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: "#0f172a" }}>
+                    Payment Receipt
+                  </h3>
+                  <p style={{ margin: "2px 0 0 0", fontSize: 12, color: "#64748b" }}>
+                    Verified Xerox activation transaction
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPaymentForReceipt(null)}
+                style={{
+                  background: "#f8fafc",
+                  border: "none",
+                  borderRadius: "50%",
+                  width: 30,
+                  height: 30,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  color: "#64748b",
+                }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {/* Receipt Summary Card */}
+            <div style={{ padding: "24px" }}>
+              <div
+                style={{
+                  background: "#f8fafc",
+                  borderRadius: 14,
+                  padding: "18px 20px",
+                  textAlign: "center",
+                  marginBottom: 20,
+                  border: "1px solid #f1f5f9",
+                }}
+              >
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    padding: "3px 10px",
+                    borderRadius: 999,
+                    fontSize: 11,
+                    fontWeight: 600,
+                    background: "#f0fdf4",
+                    color: "#16a34a",
+                    marginBottom: 8,
+                  }}
+                >
+                  <CheckCircle size={12} />
+                  <span>Verified & Paid</span>
+                </span>
+                <div
+                  style={{
+                    fontSize: 32,
+                    fontWeight: 800,
+                    color: "#0f172a",
+                    letterSpacing: "-0.02em",
+                  }}
+                >
+                  ₹{selectedPaymentForReceipt.amount.toLocaleString("en-IN")}
+                </div>
+                <div style={{ fontSize: 12, color: "#64748b", marginTop: 4 }}>
+                  {selectedPaymentForReceipt.planName} · {selectedPaymentForReceipt.billingCycle.toLowerCase()} cycle
+                </div>
+              </div>
+
+              {/* Transaction Key Details */}
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 12,
+                  fontSize: 13,
+                  marginBottom: 20,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ color: "#64748b" }}>Shop Name</span>
+                  <span style={{ fontWeight: 600, color: "#0f172a" }}>{selectedPaymentForReceipt.shopName}</span>
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ color: "#64748b" }}>Shop ID</span>
+                  <span style={{ fontFamily: "ui-monospace, monospace", color: "#475569", fontSize: 12 }}>
+                    {selectedPaymentForReceipt.shopId}
+                  </span>
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ color: "#64748b" }}>Owner / User</span>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontWeight: 600, color: "#0f172a" }}>{selectedPaymentForReceipt.userName}</div>
+                    <div style={{ fontSize: 11, color: "#64748b" }}>{selectedPaymentForReceipt.userEmail}</div>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ color: "#64748b" }}>Payment Method</span>
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 600,
+                      padding: "2px 8px",
+                      borderRadius: 6,
+                      background: selectedPaymentForReceipt.paymentMethod === "UPI" ? "#eef2ff" : "#fef3c7",
+                      color: selectedPaymentForReceipt.paymentMethod === "UPI" ? "#4338ca" : "#92400e",
+                    }}
+                  >
+                    {selectedPaymentForReceipt.paymentMethod}
+                  </span>
+                </div>
+
+                {selectedPaymentForReceipt.referenceId && (
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span style={{ color: "#64748b" }}>UPI / Reference ID</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(selectedPaymentForReceipt.referenceId || "");
+                        showToast(`Copied Ref: ${selectedPaymentForReceipt.referenceId}`);
+                      }}
+                      style={{
+                        fontFamily: "ui-monospace, monospace",
+                        color: "#0f172a",
+                        fontWeight: 600,
+                        fontSize: 12,
+                        background: "#f1f5f9",
+                        border: "none",
+                        padding: "3px 8px",
+                        borderRadius: 6,
+                        cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                    >
+                      <span>{selectedPaymentForReceipt.referenceId}</span>
+                      <Copy size={11} color="#64748b" />
+                    </button>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ color: "#64748b" }}>Payment Date</span>
+                  <span style={{ fontWeight: 500, color: "#0f172a" }}>{selectedPaymentForReceipt.paymentDate}</span>
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ color: "#64748b" }}>Transaction ID</span>
+                  <span style={{ fontFamily: "ui-monospace, monospace", color: "#94a3b8", fontSize: 11 }}>
+                    {selectedPaymentForReceipt.id}
+                  </span>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div style={{ display: "flex", alignItems: "center", gap: 10, paddingTop: 14, borderTop: "1px solid #f1f5f9" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = `PrintFlow Payment Receipt\nShop: ${selectedPaymentForReceipt.shopName} (${selectedPaymentForReceipt.shopId})\nOwner: ${selectedPaymentForReceipt.userName} (${selectedPaymentForReceipt.userEmail})\nAmount: ₹${selectedPaymentForReceipt.amount}\nPlan: ${selectedPaymentForReceipt.planName} (${selectedPaymentForReceipt.billingCycle})\nMethod: ${selectedPaymentForReceipt.paymentMethod}${selectedPaymentForReceipt.referenceId ? `\nRef: ${selectedPaymentForReceipt.referenceId}` : ""}\nDate: ${selectedPaymentForReceipt.paymentDate}\nTxID: ${selectedPaymentForReceipt.id}`;
+                    navigator.clipboard?.writeText(text);
+                    showToast("Receipt copied to clipboard!");
+                  }}
+                  style={{
+                    flex: 1,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 6,
+                    padding: "10px 14px",
+                    borderRadius: 10,
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    color: "#475569",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  <Copy size={13} />
+                  <span>Copy Receipt</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 6,
+                    padding: "10px 14px",
+                    borderRadius: 10,
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    color: "#475569",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  <Printer size={13} />
+                  <span>Print</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedPaymentForReceipt(null)}
+                  style={{
+                    padding: "10px 20px",
+                    borderRadius: 10,
+                    background: "#0f172a",
+                    border: "none",
+                    color: "#ffffff",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Done
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

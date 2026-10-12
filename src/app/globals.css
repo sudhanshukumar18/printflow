@@ -774,9 +774,18 @@ body {
 }
 
 .pf-container {
-  max-width: 480px;
+  max-width: 960px;
+  width: 100%;
   margin: 0 auto;
-  padding: 0 16px;
+  padding: 0 20px;
+  box-sizing: border-box;
+}
+
+@media (max-width: 640px) {
+  .pf-container {
+    max-width: 100%;
+    padding: 0 16px;
+  }
 }
 
 .pf-container-wide {

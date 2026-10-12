@@ -19,7 +19,14 @@ import type {
   DocumentRetentionPolicy,
 } from "@/lib/types";
 import { ORDER_STATUS_TRANSITIONS, ORDER_STATUS_LABELS } from "@/lib/types";
-import { generateOrderNumber, formatCurrency } from "@/lib/utils";
+import {
+  generateOrderNumber,
+  formatCurrency,
+  generatePickupCode,
+  generateTrackingToken,
+  hashTrackingToken,
+  calculateRetentionDeleteAt,
+} from "@/lib/utils";
 import {
   saveOrderToDB,
   updateOrderStatusInDB,
@@ -27,6 +34,8 @@ import {
   subscribeToAllOrders,
   getAllOrdersFromDB,
 } from "@/lib/db-service";
+import { calculatePrice } from "@/lib/pricing";
+import { purgeOrderStorageFiles } from "@/lib/storage-service";
 
 
 interface OrderStoreContextType {
@@ -37,7 +46,7 @@ interface OrderStoreContextType {
   getOrderItems: (orderId: string) => OrderItem[];
   getCustomerOrders: (customerId: string) => PrintOrder[];
   getCenterOrders: (centerId: string) => PrintOrder[];
-  createOrder: (order: Omit<PrintOrder, "id" | "orderNumber">, items: Omit<OrderItem, "id" | "orderId">[]) => PrintOrder;
+  createOrder: (order: Omit<PrintOrder, "id" | "orderNumber"> & { orderNumber?: string }, items: Omit<OrderItem, "id" | "orderId">[]) => PrintOrder;
   updateOrderStatus: (orderId: string, newStatus: OrderStatus) => boolean;
   updatePaymentStatus: (
     orderId: string,
@@ -283,11 +292,70 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
   );
 
   const createOrder = useCallback(
-    (orderData: Omit<PrintOrder, "id" | "orderNumber">, items: Omit<OrderItem, "id" | "orderId">[]) => {
+    (orderData: Omit<PrintOrder, "id" | "orderNumber"> & { orderNumber?: string }, items: Omit<OrderItem, "id" | "orderId">[]) => {
+      const orderNumber = orderData.orderNumber || generateOrderNumber();
+      const trackingToken = generateTrackingToken();
+      const trackingTokenHash = hashTrackingToken(trackingToken);
+
+      // Independent pricing verification: recompute totals from items & specs
+      let verifiedSubtotal = 0;
+      let verifiedServiceTotal = 0;
+      items.forEach((item) => {
+        const itemCalc = calculatePrice({
+          pages: item.pageCount || 1,
+          copies: item.copies || 1,
+          paperSize: item.paperSize || "A4",
+          colorMode: item.colorMode || "BW",
+          sides: item.sides || "SINGLE",
+          selectedServices: item.services || [],
+        });
+        verifiedSubtotal += itemCalc.printingSubtotal;
+        verifiedServiceTotal += itemCalc.serviceTotal;
+      });
+      const verifiedTotal = verifiedSubtotal + verifiedServiceTotal + (orderData.deliveryFee || 0);
+      const finalTotal = verifiedTotal > 0 ? verifiedTotal : (orderData.totalAmount || 0);
+
+      // Prevent duplicate order creation if submitted within 15 seconds
+      const existingRecent = orders.find(
+        (o) =>
+          o.orderNumber === orderNumber ||
+          (o.customerPhone === orderData.customerPhone &&
+            Date.now() - new Date(o.createdAt).getTime() < 15000 &&
+            o.totalAmount === finalTotal)
+      );
+      if (existingRecent) {
+        return existingRecent;
+      }
+
+      // Strict payment status: UPI is always PENDING until shop owner verifies
+      const initialPaymentStatus: PaymentStatus =
+        orderData.paymentMethod === "COUNTER" || orderData.paymentStatus === "PAY_AT_COUNTER"
+          ? "PAY_AT_COUNTER"
+          : "PENDING";
+
       const newOrder: PrintOrder = {
         ...orderData,
         id: `order_${Date.now()}`,
-        orderNumber: generateOrderNumber(),
+        orderId: orderNumber,
+        orderNumber,
+        shopId: orderData.shopId || orderData.printCenterId || "center_001",
+        status: orderData.status || "SUBMITTED",
+        paymentStatus: initialPaymentStatus,
+        totalAmount: finalTotal,
+        trackingToken,
+        trackingTokenHash,
+        pricing: {
+          subtotal: verifiedSubtotal || orderData.subtotal || 0,
+          serviceTotal: verifiedServiceTotal || orderData.serviceTotal || 0,
+          pageRate: items[0]?.basePrice || 1,
+          total: finalTotal,
+        },
+        payment: orderData.payment || {
+          method: orderData.paymentMethod || "UPI",
+          status: initialPaymentStatus,
+          utr: orderData.upiRefNumber,
+          upiApp: orderData.upiApp,
+        },
       };
 
       const newItems: OrderItem[] = items.map((item, idx) => ({
@@ -335,7 +403,7 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         orderId: newOrder.id,
         type: "ORDER_RECEIVED",
         title: `New Order #${newOrder.orderNumber}`,
-        message: `${newOrder.customerName || "Customer"} submitted order for ${formatCurrency(newOrder.totalAmount)}. Payment verification pending.`,
+        message: `${newOrder.customerName || "Customer"} placed order for ${formatCurrency(newOrder.totalAmount)}. Payment verification pending.`,
         read: false,
         createdAt: new Date().toISOString(),
       };
@@ -357,37 +425,47 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
       const order = orders.find((o) => o.id === orderId);
       if (!order) return false;
 
-      const validTransitions = ORDER_STATUS_TRANSITIONS[order.status];
+      const validTransitions = ORDER_STATUS_TRANSITIONS[order.status] || [];
       if (!validTransitions.includes(newStatus)) return false;
 
       const now = new Date().toISOString();
-      const timestamps: Partial<PrintOrder> = {};
+      const updates: Partial<PrintOrder> = { status: newStatus };
 
       switch (newStatus) {
         case "ACCEPTED":
-          timestamps.acceptedAt = now;
+          updates.acceptedAt = now;
           break;
         case "PRINTING":
-          timestamps.printingStartedAt = now;
+          updates.printingStartedAt = now;
+          updates.printingAt = now;
           break;
         case "QUALITY_CHECK":
-          timestamps.qualityCheckedAt = now;
+          updates.qualityCheckedAt = now;
           break;
         case "READY":
-          timestamps.readyAt = now;
-          break;
-        case "COMPLETED":
-          timestamps.completedAt = now;
-          if (documentRetentionPolicy === "immediate") {
-            timestamps.documentPurged = true;
-            timestamps.documentPurgedAt = now;
+          updates.readyAt = now;
+          if (!order.pickupCode) {
+            updates.pickupCode = generatePickupCode();
           }
           break;
-        case "CANCELLED":
-          timestamps.cancelledAt = now;
+        case "COLLECTED":
+        case "COMPLETED":
+          updates.collectedAt = now;
+          updates.completedAt = now;
+          updates.retentionDeleteAt = calculateRetentionDeleteAt(documentRetentionPolicy, new Date());
           if (documentRetentionPolicy === "immediate") {
-            timestamps.documentPurged = true;
-            timestamps.documentPurgedAt = now;
+            updates.documentPurged = true;
+            updates.documentPurgedAt = now;
+          }
+          break;
+        case "REJECTED":
+          updates.rejectedAt = now;
+          break;
+        case "CANCELLED":
+          updates.cancelledAt = now;
+          if (documentRetentionPolicy === "immediate") {
+            updates.documentPurged = true;
+            updates.documentPurgedAt = now;
           }
           break;
       }
@@ -395,17 +473,20 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
       setOrders((prev) =>
         prev.map((o) =>
           o.id === orderId
-            ? { ...o, status: newStatus, ...timestamps }
+            ? { ...o, ...updates }
             : o
         )
       );
 
       // Persist to Cloud Firestore database
-      updateOrderStatusInDB(orderId, newStatus).catch((err) =>
+      updateOrderStatusInDB(orderId, newStatus, {
+        pickupCode: updates.pickupCode || order.pickupCode,
+        retentionPolicy: documentRetentionPolicy,
+      }).catch((err) =>
         console.error("Firestore order status update error:", err)
       );
 
-      if (documentRetentionPolicy === "immediate" && (newStatus === "COMPLETED" || newStatus === "CANCELLED")) {
+      if (documentRetentionPolicy === "immediate" && (newStatus === "COMPLETED" || newStatus === "COLLECTED" || newStatus === "CANCELLED")) {
         setOrderItems((prev) =>
           prev.map((item) =>
             item.orderId === orderId ? { ...item, documentPurged: true } : item
@@ -420,7 +501,7 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         orderId,
         type: newStatus === "READY"
           ? "ORDER_READY"
-          : newStatus === "COMPLETED"
+          : newStatus === "COMPLETED" || newStatus === "COLLECTED"
           ? "ORDER_COMPLETED"
           : newStatus === "CANCELLED"
           ? "ORDER_CANCELLED"
@@ -429,8 +510,8 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
           : newStatus === "PRINTING"
           ? "PRINTING_STARTED"
           : "ORDER_RECEIVED",
-        title: ORDER_STATUS_LABELS[newStatus],
-        message: `Your order #${order.orderNumber} is now ${ORDER_STATUS_LABELS[newStatus].toLowerCase()}.`,
+        title: ORDER_STATUS_LABELS[newStatus] || "Order Updated",
+        message: `Your order #${order.orderNumber} is now ${ORDER_STATUS_LABELS[newStatus]?.toLowerCase() || "updated"}.${updates.pickupCode ? ` Pickup Code: ${updates.pickupCode}` : ""}`,
         read: false,
         createdAt: now,
       };
@@ -455,6 +536,19 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
       const order = orders.find((o) => o.id === orderId);
       if (!order) return false;
 
+      // Guard against redundant repeated verification
+      if (order.paymentStatus === "PAID" && paymentStatus === "PAID") return true;
+      if (order.paymentStatus === "PAID_AT_COUNTER" && paymentStatus === "PAID_AT_COUNTER") return true;
+
+      // Prevent unauthorized reversal of verified payments
+      if (
+        (order.paymentStatus === "PAID" || order.paymentStatus === "PAID_AT_COUNTER") &&
+        paymentStatus === "PENDING"
+      ) {
+        console.warn("Attempt to revert verified payment to pending blocked.");
+        return false;
+      }
+
       const now = new Date().toISOString();
       const updates: Partial<PrintOrder> = {
         paymentStatus,
@@ -473,8 +567,20 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
       if (details?.advanceToStatus) {
         updates.status = details.advanceToStatus;
         if (details.advanceToStatus === "ACCEPTED") updates.acceptedAt = now;
-        if (details.advanceToStatus === "PRINTING") updates.printingStartedAt = now;
+        if (details.advanceToStatus === "PRINTING") {
+          updates.printingStartedAt = now;
+          updates.printingAt = now;
+        }
       }
+
+      updates.payment = {
+        method: order.payment?.method || order.paymentMethod || "UPI",
+        status: paymentStatus,
+        utr: details?.upiRefNumber || order.upiRefNumber,
+        upiApp: details?.upiApp || order.upiApp,
+        verifiedAt: (paymentStatus === "PAID" || paymentStatus === "PAID_AT_COUNTER") ? now : undefined,
+        verifiedBy: details?.verifiedBy,
+      };
 
       setOrders((prev) =>
         prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o))
@@ -568,49 +674,61 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
 
   // Periodic Auto-purge check based on policy
   useEffect(() => {
-    if (documentRetentionPolicy === "manual") return;
+    if (documentRetentionPolicy === "manual" || documentRetentionPolicy === "never") return;
 
-    const hours =
-      documentRetentionPolicy === "immediate"
-        ? 0
-        : documentRetentionPolicy === "24h"
-        ? 24
-        : documentRetentionPolicy === "48h"
-        ? 48
-        : 168; // 7 days
+    const policyHours: Record<string, number> = {
+      immediate: 0,
+      "24h": 24,
+      "48h": 48,
+      "3d": 72,
+      "7d": 168,
+      "30d": 720,
+    };
+    const hours = policyHours[documentRetentionPolicy] ?? 24;
 
-    const now = Date.now();
-    let hasChanges = false;
+    const timer = setTimeout(() => {
+      const now = Date.now();
+      const nowIso = new Date().toISOString();
+      let hasChanges = false;
 
-    const checkedOrders = orders.map((o) => {
-      if ((o.status === "COMPLETED" || o.status === "CANCELLED") && !o.documentPurged) {
-        const referenceTime = o.completedAt || o.cancelledAt || o.createdAt;
-        const elapsedHours = (now - new Date(referenceTime).getTime()) / (1000 * 60 * 60);
+      const checkedOrders = orders.map((o) => {
+        const isEligible = ["COLLECTED", "COMPLETED", "CANCELLED", "REJECTED"].includes(o.status);
+        if (isEligible && !o.documentPurged) {
+          const isExpiredByDeadline = o.retentionDeleteAt && nowIso >= o.retentionDeleteAt;
+          const referenceTime = o.collectedAt || o.completedAt || o.cancelledAt || o.createdAt;
+          const elapsedHours = (now - new Date(referenceTime).getTime()) / (1000 * 60 * 60);
 
-        if (hours === 0 || elapsedHours >= hours) {
-          hasChanges = true;
-          return {
-            ...o,
-            documentPurged: true,
-            documentPurgedAt: new Date().toISOString(),
-          };
-        }
-      }
-      return o;
-    });
-
-    if (hasChanges) {
-      setOrders(checkedOrders);
-      setOrderItems((prev) =>
-        prev.map((item) => {
-          const parent = checkedOrders.find((o) => o.id === item.orderId);
-          if (parent?.documentPurged) {
-            return { ...item, documentPurged: true };
+          if (hours === 0 || isExpiredByDeadline || elapsedHours >= hours) {
+            hasChanges = true;
+            // Purge physical files from Firebase Cloud Storage
+            if (o.files && o.files.length > 0) {
+              purgeOrderStorageFiles(o.files).catch(() => {});
+            }
+            return {
+              ...o,
+              documentPurged: true,
+              documentPurgedAt: nowIso,
+            };
           }
-          return item;
-        })
-      );
-    }
+        }
+        return o;
+      });
+
+      if (hasChanges) {
+        setOrders(checkedOrders);
+        setOrderItems((prev) =>
+          prev.map((item) => {
+            const parent = checkedOrders.find((o) => o.id === item.orderId);
+            if (parent?.documentPurged) {
+              return { ...item, documentPurged: true };
+            }
+            return item;
+          })
+        );
+      }
+    }, 100);
+
+    return () => clearTimeout(timer);
   }, [orders, documentRetentionPolicy]);
 
   // Compute live storage metrics

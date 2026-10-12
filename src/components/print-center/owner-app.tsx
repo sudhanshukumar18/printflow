@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Printer, Layers, BarChart3,
   Settings, Bell, LogOut, User, Store, Menu, X,
   ShieldCheck, AlertTriangle, Lock, ShieldAlert,
-  Sparkles
+  Sparkles, CheckCircle2
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
@@ -21,8 +21,9 @@ import { ClerkOwnerSidebarFooter } from "../auth/clerk-owner-profile";
 import { getShopForUser, getAllShops, isUserAdmin } from "@/lib/multi-shop";
 import { getDaysRemaining } from "@/lib/subscription";
 import type { PrintCenter } from "@/lib/types";
+import { OwnerPickupScreen } from "./pickup/owner-pickup-screen";
 
-type OwnerTab = "dashboard" | "queue" | "services" | "analytics" | "settings";
+type OwnerTab = "dashboard" | "queue" | "pickup" | "services" | "analytics" | "settings";
 type SettingsSubtab = "profile" | "security" | "shop" | "ordering" | "messaging" | "appearance" | "data" | "support";
 
 export function OwnerApp() {
@@ -84,6 +85,8 @@ export function OwnerApp() {
     ["ORDER_RECEIVED", "ACCEPTED", "PRINTING", "QUALITY_CHECK"].includes(o.status)
   ).length;
 
+  const readyPickupCount = orders.filter((o) => o.status === "READY").length;
+
   const unreadNotifs = user ? getUnreadCount(user.id) : 0;
 
   const renderContent = () => {
@@ -92,6 +95,8 @@ export function OwnerApp() {
         return <OwnerDashboard onNavigate={setActiveTab} />;
       case "queue":
         return <OwnerQueue />;
+      case "pickup":
+        return <OwnerPickupScreen />;
       case "services":
         return <OwnerServices />;
       case "analytics":
@@ -104,6 +109,7 @@ export function OwnerApp() {
   const navItems = [
     { id: "dashboard" as const, label: "Overview", icon: LayoutDashboard },
     { id: "queue" as const, label: "Print Queue", icon: Printer, badge: activeQueueCount },
+    { id: "pickup" as const, label: "Counter Pickup", icon: CheckCircle2, badge: readyPickupCount },
     { id: "services" as const, label: "Services & Rates", icon: Layers },
     { id: "analytics" as const, label: "Analytics", icon: BarChart3 },
     { id: "settings" as const, label: "Settings", icon: Settings },

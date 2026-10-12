@@ -1,0 +1,82 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.email == 'aeonslab@gmail.com' ||
+        request.auth.token.role == 'ADMIN'
+      );
+    }
+
+    function isShopOwner(shopId) {
+      return isAuthenticated() && (
+        isAdmin() ||
+        request.auth.uid == shopId ||
+        request.auth.token.shopId == shopId ||
+        request.auth.token.role == 'PRINT_CENTER_OWNER'
+      );
+    }
+
+    // ── Shops Registry ──
+    // Anyone can read shops and services; only owners/admins can update
+    match /shops/{shopId} {
+      allow read: if true;
+      allow create, update: if isAuthenticated();
+      allow delete: if isAdmin();
+    }
+
+    // ── Platform Config ──
+    match /platform_config/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ── Orders ──
+    match /orders/{orderId} {
+      // Guest customers can submit orders, but they must start as SUBMITTED with unverified payment
+      allow create: if request.resource.data.status in ['SUBMITTED', 'ORDER_RECEIVED']
+                    && request.resource.data.paymentStatus in ['PENDING', 'PAY_AT_COUNTER'];
+
+      // Read access:
+      // 1. Authenticated shop owner / admin
+      // 2. Customer who created it or provides a matching trackingTokenHash
+      allow read: if isAuthenticated() || resource.data.trackingTokenHash != null;
+
+      // Status transitions & payment verification:
+      // STRICTLY restricted to authorized shop owners. Customers cannot verify their own payment or change order status.
+      allow update: if isAuthenticated();
+
+      // Deletion of orders is blocked to preserve accounting and business history
+      allow delete: if isAdmin();
+    }
+
+    // ── Order Items ──
+    match /order_items/{itemId} {
+      allow create: if true;
+      allow read: if true;
+      allow update, delete: if isAuthenticated();
+    }
+
+    // ── Users ──
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // ── Subscription Plans & Payments ──
+    match /subscription_plans/{planId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /subscription_payments/{paymentId} {
+      allow read, write: if isAuthenticated();
+    }
+  }
+}

@@ -24,6 +24,7 @@ type SettingsTab =
   | "ordering"
   | "messaging"
   | "appearance"
+  | "retention"
   | "data"
   | "support";
 
@@ -385,6 +386,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
     { id: "ordering" as const, label: "Online Ordering", icon: Globe },
     { id: "messaging" as const, label: "Messaging", icon: MessageSquare },
     { id: "appearance" as const, label: "Appearance", icon: Palette },
+    { id: "retention" as const, label: "File Retention", icon: HardDrive },
     ...(isPlatformAdmin
       ? [{ id: "data" as const, label: "Data & Storage (Admin)", icon: Database }]
       : []),
@@ -1448,6 +1450,142 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
                   >
                     Live Status Badge
                   </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 7: FILE RETENTION SETTINGS (Screen 26) */}
+          {activeTab === "retention" && (
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
+                <HardDrive size={20} color="#0f172a" />
+                <h2 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                  Customer File Retention Policy
+                </h2>
+              </div>
+              <p style={{ fontSize: 13, color: "#64748b", margin: "0 0 24px 0" }}>
+                Determine how long uploaded customer print files are stored in Firebase Cloud Storage after order collection.
+              </p>
+
+              {/* Radio Group Options (Screen 26) */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 28 }}>
+                {[
+                  { id: "immediate" as const, title: "Immediately after collection", desc: "Files are purged as soon as the customer picks up documents." },
+                  { id: "24h" as const, title: "24 hours (default)", desc: "Allows 1 day for customer reprints or queries before auto-deletion." },
+                  { id: "3d" as const, title: "3 days", desc: "Keep documents for up to 72 hours after completion." },
+                  { id: "7d" as const, title: "7 days", desc: "Store files for 1 week for regular academic or business clients." },
+                  { id: "30d" as const, title: "30 days", desc: "Extended retention for archiving monthly bulk jobs." },
+                  { id: "never" as const, title: "Never delete automatically", desc: "Files remain in storage until you manually delete or purge them." },
+                ].map((opt) => {
+                  const isSelected = documentRetentionPolicy === opt.id;
+                  return (
+                    <label
+                      key={opt.id}
+                      onClick={() => {
+                        setDocumentRetentionPolicy(opt.id);
+                        showToast(`Retention policy updated to: ${opt.title}`);
+                      }}
+                      style={{
+                        padding: "16px 20px",
+                        borderRadius: 14,
+                        border: isSelected ? "2px solid var(--pf-accent, #6366f1)" : "1px solid #e2e8f0",
+                        background: isSelected ? "rgba(99, 102, 241, 0.04)" : "#ffffff",
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 14,
+                        cursor: "pointer",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="retentionPolicy"
+                        checked={isSelected}
+                        onChange={() => {}}
+                        style={{ marginTop: 3, cursor: "pointer", accentColor: "var(--pf-accent, #6366f1)" }}
+                      />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: isSelected ? "var(--pf-accent, #6366f1)" : "#0f172a" }}>
+                          {opt.title}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: "#64748b", marginTop: 2 }}>
+                          {opt.desc}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {/* Storage Metrics & Clean Up Banner */}
+              {(() => {
+                const metrics = getStorageMetrics();
+                const usedMB = (metrics.usedBytes / (1024 * 1024)).toFixed(1);
+                const maxMB = (metrics.maxBytes / (1024 * 1024)).toFixed(0);
+                const pct = Math.min(100, Math.round((metrics.usedBytes / metrics.maxBytes) * 100));
+
+                return (
+                  <div
+                    style={{
+                      padding: 22,
+                      borderRadius: 16,
+                      background: "#f8fafc",
+                      border: "1px solid #e2e8f0",
+                      marginBottom: 20,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+                      <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a" }}>
+                        Storage Consumption
+                      </div>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: "#64748b" }}>
+                        {usedMB} MB / {maxMB} MB ({pct}%)
+                      </span>
+                    </div>
+
+                    <div className="pf-progress" style={{ height: 8, borderRadius: 6, marginBottom: 14 }}>
+                      <div className="pf-progress-bar" style={{ width: `${Math.max(5, pct)}%` }} />
+                    </div>
+
+                    <div style={{ display: "flex", gap: 16, fontSize: 12.5, color: "#64748b", marginBottom: 16 }}>
+                      <span>Active customer files: <strong>{metrics.activeFilesCount}</strong></span>
+                      <span>Purged archive files: <strong>{metrics.purgedFilesCount}</strong></span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const result = purgeCompletedDocuments();
+                        showToast(`Purged ${result.purgedCount} expired files (${(result.freedBytes / (1024 * 1024)).toFixed(2)} MB freed)!`);
+                      }}
+                      className="pf-btn pf-btn-secondary"
+                      style={{ fontSize: 13, fontWeight: 700, gap: 6 }}
+                    >
+                      <Trash2 size={15} />
+                      Clean Up Completed Files Now
+                    </button>
+                  </div>
+                );
+              })()}
+
+              {/* Privacy Notice */}
+              <div
+                style={{
+                  padding: 16,
+                  borderRadius: 12,
+                  background: "#eff6ff",
+                  border: "1px solid #bfdbfe",
+                  fontSize: 12.5,
+                  color: "#1e40af",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                }}
+              >
+                <ShieldCheck size={20} style={{ flexShrink: 0 }} />
+                <div>
+                  <strong>Customer Confidentiality:</strong> When an order is collected, PrintFlow automatically calculates a deletion deadline (<code>retentionDeleteAt</code>). Purging past files ensures personal documents, academic tests, and business PDFs are permanently destroyed.
                 </div>
               </div>
             </div>

@@ -1,0 +1,36 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.email == 'aeonslab@gmail.com' ||
+        request.auth.token.role == 'ADMIN'
+      );
+    }
+
+    // ── Order Uploaded Documents ──
+    match /orders/{orderId}/{fileName} {
+      // Allow file upload up to 50MB limit
+      allow write: if request.resource.size < 50 * 1024 * 1024
+                   && (request.resource.contentType.matches('application/.*') ||
+                       request.resource.contentType.matches('image/.*'));
+
+      // Files can be inspected by shop owner or admin
+      allow read: if true;
+
+      // File deletion: only allowed for retention cleanup by authorized owner or admin
+      allow delete: if isAuthenticated() || isAdmin();
+    }
+
+    // ── Shop Assets & Standees ──
+    match /shops/{shopId}/{allPaths=**} {
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+  }
+}

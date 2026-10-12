@@ -3,12 +3,14 @@
 import React, { useState, useRef, useCallback } from "react";
 import {
   Upload, X, FileText, Image as ImageIcon, ArrowLeft, ArrowRight,
-  File, CheckCircle, AlertCircle, Trash2,
+  File, CheckCircle, AlertCircle, Trash2, Eye, Plus,
 } from "lucide-react";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { formatFileSize } from "@/lib/utils";
 import { SUPPORTED_FILE_TYPES, SUPPORTED_EXTENSIONS, MAX_FILE_SIZE } from "@/lib/types";
+import type { UploadFile } from "@/lib/types";
 import { PrintConfigScreen } from "../configuration/print-config-screen";
+import { DocumentPreviewModal } from "./document-preview-modal";
 
 interface UploadFlowProps {
   onBack: () => void;
@@ -20,6 +22,7 @@ type FlowStep = "upload" | "configure" | "checkout";
 export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
   const [step, setStep] = useState<FlowStep>("upload");
   const [isDragging, setIsDragging] = useState(false);
+  const [previewingFile, setPreviewingFile] = useState<UploadFile | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { uploadFiles, addUploadFile, removeUploadFile, setUploadProgress, setUploadComplete } = useOrderStore();
 
@@ -217,7 +220,6 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
           type="file"
           multiple
           accept=".pdf,.doc,.docx,.ppt,.pptx,.jpg,.jpeg,.png"
-          style={{ display: "none" }}
           onChange={handleFileSelect}
         />
       </div>
@@ -225,9 +227,24 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
       {/* Uploaded Files */}
       {uploadFiles.length > 0 && (
         <div className="pf-animate-in pf-animate-in-delay-1">
-          <h2 style={{ fontSize: 14, fontWeight: 600, color: "var(--pf-text-secondary)", marginBottom: 12 }}>
-            {uploadFiles.length} file{uploadFiles.length !== 1 ? "s" : ""} selected
-          </h2>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              marginBottom: 12,
+            }}
+          >
+            <h2 style={{ fontSize: 14, fontWeight: 700, color: "var(--pf-text-secondary)" }}>
+              {uploadFiles.length} {uploadFiles.length === 1 ? "file" : "files"} selected
+            </h2>
+            <span
+              className="pf-badge pf-badge-blue"
+              style={{ padding: "4px 10px", fontSize: 13, fontWeight: 700 }}
+            >
+              {uploadFiles.reduce((sum, f) => sum + (f.pageCount || 1), 0)} pages total
+            </span>
+          </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {uploadFiles.map((file) => (
@@ -238,13 +255,19 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
                 data-file-name={file.name}
                 data-file-id={file.id}
               >
-                <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
-                  <div style={{
-                    width: 44, height: 44, borderRadius: "var(--pf-radius-md)",
-                    background: "rgba(59, 130, 246, 0.06)",
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    flexShrink: 0,
-                  }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <div
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: "var(--pf-radius-md)",
+                      background: "rgba(59, 130, 246, 0.06)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
                     {file.status === "success" ? (
                       <CheckCircle size={20} style={{ color: "var(--pf-success)" }} />
                     ) : file.status === "error" ? (
@@ -255,17 +278,31 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
                   </div>
 
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <p style={{ fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <p
+                      style={{
+                        fontSize: 14,
+                        fontWeight: 600,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                        margin: 0,
+                      }}
+                    >
                       {file.name}
                     </p>
-                    <div style={{ display: "flex", gap: 8, fontSize: 12, color: "var(--pf-text-tertiary)", marginTop: 2 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        fontSize: 12,
+                        color: "var(--pf-text-tertiary)",
+                        marginTop: 2,
+                      }}
+                    >
+                      <span>{file.pageCount || 1} {file.pageCount === 1 ? "page" : "pages"}</span>
+                      <span>•</span>
                       <span>{formatFileSize(file.size)}</span>
-                      {file.pageCount && (
-                        <>
-                          <span>•</span>
-                          <span>{file.pageCount} {file.pageCount === 1 ? "page" : "pages"}</span>
-                        </>
-                      )}
                     </div>
 
                     {/* Progress Bar */}
@@ -276,22 +313,44 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
                     )}
                   </div>
 
-                  <button
-                    className="pf-btn pf-btn-ghost pf-btn-icon"
-                    onClick={() => removeUploadFile(file.id)}
-                    style={{ flexShrink: 0 }}
-                  >
-                    <Trash2 size={16} style={{ color: "var(--pf-text-tertiary)" }} />
-                  </button>
+                  {/* Actions: Preview & Remove */}
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                    <button
+                      className="pf-btn pf-btn-secondary pf-btn-sm"
+                      onClick={() => setPreviewingFile(file)}
+                      style={{ padding: "6px 10px", fontSize: 12, display: "flex", alignItems: "center", gap: 4 }}
+                      title="Preview Document"
+                    >
+                      <Eye size={14} />
+                      Preview
+                    </button>
+                    <button
+                      className="pf-btn pf-btn-ghost pf-btn-icon"
+                      onClick={() => removeUploadFile(file.id)}
+                      title="Remove file"
+                    >
+                      <Trash2 size={16} style={{ color: "var(--pf-text-tertiary)" }} />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
           </div>
 
+          {/* Add More Files Button */}
+          <button
+            className="pf-btn pf-btn-secondary pf-btn-full"
+            style={{ marginTop: 12 }}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Plus size={16} />
+            + Add More Files
+          </button>
+
           {/* Continue Button */}
           <button
             className="pf-btn pf-btn-primary pf-btn-full pf-btn-lg"
-            style={{ marginTop: 20 }}
+            style={{ marginTop: 12 }}
             disabled={!allUploaded}
             onClick={() => setStep("configure")}
           >
@@ -305,6 +364,13 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
           </button>
         </div>
       )}
+
+      {/* Document Preview Modal */}
+      <DocumentPreviewModal
+        file={previewingFile}
+        isOpen={Boolean(previewingFile)}
+        onClose={() => setPreviewingFile(null)}
+      />
     </div>
   );
 }

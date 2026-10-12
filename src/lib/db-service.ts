@@ -22,6 +22,7 @@ import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus, P
 import { DEFAULT_PLATFORM_CONFIG } from "./types";
 import { slugify, SOLE_ADMIN_EMAIL } from "./multi-shop";
 import { calculateTrialExpiry, DEFAULT_SUBSCRIPTION_PLANS } from "./subscription";
+import { generatePickupCode, calculateRetentionDeleteAt } from "./utils";
 
 const USERS_COL = "users";
 const SHOPS_COL = "shops";
@@ -354,19 +355,50 @@ export async function getOrdersForShopFromDB(shopId: string): Promise<PrintOrder
   }
 }
 
-export async function updateOrderStatusInDB(orderId: string, status: OrderStatus): Promise<boolean> {
+export async function updateOrderStatusInDB(
+  orderId: string,
+  status: OrderStatus,
+  extra?: { pickupCode?: string; retentionPolicy?: string }
+): Promise<boolean> {
   try {
     const orderRef = doc(db, ORDERS_COL, orderId);
+    const now = new Date().toISOString();
     const updateData: Record<string, any> = {
       status,
-      updatedAt: new Date().toISOString(),
+      updatedAt: now,
     };
-    if (status === "ACCEPTED") updateData.acceptedAt = new Date().toISOString();
-    if (status === "PRINTING") updateData.printingStartedAt = new Date().toISOString();
-    if (status === "QUALITY_CHECK") updateData.qualityCheckedAt = new Date().toISOString();
-    if (status === "READY") updateData.readyAt = new Date().toISOString();
-    if (status === "COMPLETED") updateData.completedAt = new Date().toISOString();
-    if (status === "CANCELLED") updateData.cancelledAt = new Date().toISOString();
+
+    if (status === "ACCEPTED") updateData.acceptedAt = now;
+    if (status === "PRINTING") {
+      updateData.printingStartedAt = now;
+      updateData.printingAt = now;
+    }
+    if (status === "QUALITY_CHECK") updateData.qualityCheckedAt = now;
+    if (status === "READY") {
+      updateData.readyAt = now;
+      if (extra?.pickupCode) {
+        updateData.pickupCode = extra.pickupCode;
+      } else {
+        const existingDoc = await getDoc(orderRef);
+        const existingCode = existingDoc.exists() ? (existingDoc.data() as any)?.pickupCode : null;
+        if (!existingCode) {
+          updateData.pickupCode = generatePickupCode();
+        }
+      }
+    }
+    if (status === "COLLECTED" || status === "COMPLETED") {
+      updateData.collectedAt = now;
+      updateData.completedAt = now;
+      const policy = extra?.retentionPolicy || "24h";
+      const deleteAt = calculateRetentionDeleteAt(policy, new Date());
+      if (deleteAt) updateData.retentionDeleteAt = deleteAt;
+      if (policy === "immediate") {
+        updateData.documentPurged = true;
+        updateData.documentPurgedAt = now;
+      }
+    }
+    if (status === "REJECTED") updateData.rejectedAt = now;
+    if (status === "CANCELLED") updateData.cancelledAt = now;
 
     await updateDoc(orderRef, updateData);
     return true;
@@ -388,24 +420,36 @@ export async function updateOrderPaymentStatusInDB(
 ): Promise<boolean> {
   try {
     const orderRef = doc(db, ORDERS_COL, orderId);
+    const now = new Date().toISOString();
     const updateData: Record<string, unknown> = {
       paymentStatus,
-      updatedAt: new Date().toISOString(),
+      updatedAt: now,
+      "payment.status": paymentStatus,
     };
-    if (paymentStatus === "PAID") {
-      updateData.paymentVerifiedAt = new Date().toISOString();
-      if (details?.verifiedBy) updateData.paymentVerifiedBy = details.verifiedBy;
+
+    if (paymentStatus === "PAID" || paymentStatus === "PAID_AT_COUNTER") {
+      updateData.paymentVerifiedAt = now;
+      updateData["payment.verifiedAt"] = now;
+      if (details?.verifiedBy) {
+        updateData.paymentVerifiedBy = details.verifiedBy;
+        updateData["payment.verifiedBy"] = details.verifiedBy;
+      }
     }
     if (details?.upiRefNumber) {
       updateData.upiRefNumber = details.upiRefNumber;
+      updateData["payment.utr"] = details.upiRefNumber;
     }
     if (details?.upiApp) {
       updateData.upiApp = details.upiApp;
+      updateData["payment.upiApp"] = details.upiApp;
     }
     if (details?.advanceToStatus) {
       updateData.status = details.advanceToStatus;
-      if (details.advanceToStatus === "ACCEPTED") updateData.acceptedAt = new Date().toISOString();
-      if (details.advanceToStatus === "PRINTING") updateData.printingStartedAt = new Date().toISOString();
+      if (details.advanceToStatus === "ACCEPTED") updateData.acceptedAt = now;
+      if (details.advanceToStatus === "PRINTING") {
+        updateData.printingStartedAt = now;
+        updateData.printingAt = now;
+      }
     }
 
     await updateDoc(orderRef, updateData);
@@ -413,6 +457,35 @@ export async function updateOrderPaymentStatusInDB(
   } catch (error) {
     console.error("Error updating payment status in Firestore:", error);
     return false;
+  }
+}
+
+export async function getOrderByIdOrNumber(orderRef: string): Promise<PrintOrder | null> {
+  try {
+    // 1. Direct ID lookup
+    const directDoc = await getDoc(doc(db, ORDERS_COL, orderRef));
+    if (directDoc.exists()) {
+      return { ...(directDoc.data() as PrintOrder), id: directDoc.id };
+    }
+
+    // 2. Lookup by orderNumber
+    const q1 = query(collection(db, ORDERS_COL), where("orderNumber", "==", orderRef));
+    const snap1 = await getDocs(q1);
+    if (!snap1.empty) {
+      return { ...(snap1.docs[0].data() as PrintOrder), id: snap1.docs[0].id };
+    }
+
+    // 3. Lookup by orderId
+    const q2 = query(collection(db, ORDERS_COL), where("orderId", "==", orderRef));
+    const snap2 = await getDocs(q2);
+    if (!snap2.empty) {
+      return { ...(snap2.docs[0].data() as PrintOrder), id: snap2.docs[0].id };
+    }
+
+    return null;
+  } catch (error) {
+    console.error("Error looking up order in Firestore:", error);
+    return null;
   }
 }
 

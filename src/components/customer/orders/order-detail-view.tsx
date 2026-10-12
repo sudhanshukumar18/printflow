@@ -1,9 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
-import { ArrowLeft, Check, Loader2, Circle, ShieldCheck, Clock, CheckCircle2, AlertCircle } from "lucide-react";
+import {
+  ArrowLeft, Check, Loader2, Circle, Clock, CheckCircle2,
+  AlertCircle, QrCode, Phone, MessageSquare, MapPin, Printer, ShieldAlert
+} from "lucide-react";
+import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, hashTrackingToken } from "@/lib/utils";
 import {
   ORDER_STATUS_LABELS,
   PAPER_SIZE_LABELS,
@@ -18,20 +22,18 @@ interface OrderDetailViewProps {
   onBack: () => void;
 }
 
-const TIMELINE_STEPS: { status: OrderStatus; label: string }[] = [
-  { status: "ORDER_RECEIVED", label: "Order Submitted" },
-  { status: "ACCEPTED", label: "Order Accepted" },
-  { status: "PRINTING", label: "Printing" },
-  { status: "QUALITY_CHECK", label: "Quality Check" },
-  { status: "READY", label: "Ready for Pickup" },
-  { status: "COMPLETED", label: "Completed" },
-];
-
-const STATUS_ORDER: OrderStatus[] = [
-  "ORDER_RECEIVED", "ACCEPTED", "PRINTING", "QUALITY_CHECK", "READY", "COMPLETED"
+// 5-step clean progression as specified:
+// Order submitted -> Shop accepted -> Printing -> Ready for pickup -> Collected
+const TRACKING_STEPS: { key: string; label: string; subtext?: string }[] = [
+  { key: "SUBMITTED", label: "Order submitted" },
+  { key: "ACCEPTED", label: "Shop accepted" },
+  { key: "PRINTING", label: "Printing", subtext: "Your documents are being printed" },
+  { key: "READY", label: "Ready for pickup", subtext: "Collect at the Xerox counter" },
+  { key: "COLLECTED", label: "Collected" },
 ];
 
 export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
+  const { user } = useAuth();
   const { getOrderById, getOrderItems, updatePaymentStatus } = useOrderStore();
   const [retryUtr, setRetryUtr] = useState("");
   const [utrSuccess, setUtrSuccess] = useState(false);
@@ -39,59 +41,245 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
   const order = getOrderById(orderId);
   const items = getOrderItems(orderId);
 
+  const isAuthorized = React.useMemo(() => {
+    if (!order) return false;
+    if (user && user.id === order.customerId) return true;
+    if (typeof window === "undefined") return false;
+
+    // Check device guest orders
+    const guestOrderIdsRaw = localStorage.getItem("printflow_guest_orders");
+    const guestOrderIds: string[] = guestOrderIdsRaw ? JSON.parse(guestOrderIdsRaw) : [];
+    if (
+      guestOrderIds.includes(order.id) ||
+      guestOrderIds.includes(order.orderNumber) ||
+      guestOrderIds.includes(order.orderId || "")
+    ) {
+      return true;
+    }
+
+    // Check saved guest token for this order
+    const savedToken = localStorage.getItem(`printflow_guest_token_${order.orderNumber}`);
+    if (savedToken && (savedToken === order.trackingToken || hashTrackingToken(savedToken) === order.trackingTokenHash)) {
+      return true;
+    }
+
+    // Check URL token parameter
+    const params = new URLSearchParams(window.location.search);
+    const urlToken = params.get("token");
+    if (urlToken && (urlToken === order.trackingToken || hashTrackingToken(urlToken) === order.trackingTokenHash)) {
+      return true;
+    }
+
+    return false;
+  }, [user, order]);
+
   if (!order) {
     return (
-      <div style={{ paddingTop: 8, textAlign: "center" }}>
-        <p>Order not found</p>
+      <div style={{ paddingTop: 32, textAlign: "center" }}>
+        <p style={{ color: "var(--pf-text-secondary)" }}>Order not found</p>
         <button className="pf-btn pf-btn-secondary" onClick={onBack}>Go Back</button>
       </div>
     );
   }
 
-  const currentStatusIdx = STATUS_ORDER.indexOf(order.status);
-  const isCancelled = order.status === "CANCELLED";
+  if (!isAuthorized) {
+    return (
+      <div style={{ paddingTop: 40, textAlign: "center" }} className="pf-animate-in">
+        <ShieldAlert size={52} style={{ color: "var(--pf-danger, #ef4444)", margin: "0 auto 16px" }} />
+        <h2 style={{ fontSize: 20, fontWeight: 800, margin: "0 0 8px" }}>Order Access Restricted</h2>
+        <p style={{ color: "var(--pf-text-secondary)", fontSize: 13, maxWidth: 380, margin: "0 auto 20px" }}>
+          For your document privacy and security, this order can only be viewed on the device that created it or via a secure tracking link.
+        </p>
+        <button className="pf-btn pf-btn-secondary" onClick={onBack}>Go Back</button>
+      </div>
+    );
+  }
+
+  // Map order status to tracking step index
+  const getStepIndex = (status: OrderStatus) => {
+    switch (status) {
+      case "COLLECTED":
+      case "COMPLETED":
+        return 4;
+      case "READY":
+        return 3;
+      case "PRINTING":
+      case "QUALITY_CHECK":
+        return 2;
+      case "ACCEPTED":
+        return 1;
+      case "SUBMITTED":
+      case "ORDER_RECEIVED":
+      case "PAYMENT_PENDING":
+      default:
+        return 0;
+    }
+  };
+
+  const currentIdx = getStepIndex(order.status);
+  const isCancelled = order.status === "CANCELLED" || order.status === "REJECTED";
+  const isReady = order.status === "READY";
+  const pickupCode = order.pickupCode || (isReady ? "----" : "");
+
+  // Dynamic QR code for counter verification
+  const qrData = `PRINTFLOW:${order.orderNumber}:${pickupCode || order.orderNumber}`;
+  const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=4&data=${encodeURIComponent(qrData)}`;
+
+  // WhatsApp click-to-chat
+  const shopPhone = "919876543210";
+  const whatsappUrl = `https://wa.me/${shopPhone}?text=${encodeURIComponent(
+    `Hi QuickPrint Hub, I am checking on my PrintFlow order #${order.orderNumber}.`
+  )}`;
+
+  const totalFiles = order.files?.length || items.length || 1;
+  const totalPages = order.totalPages || items.reduce((sum, i) => sum + (i.pageCount || 1), 0);
 
   return (
-    <div style={{ paddingTop: 8, paddingBottom: 24 }}>
+    <div style={{ paddingTop: 8, paddingBottom: 32 }}>
       {/* Header */}
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 18 }}>
         <button className="pf-btn pf-btn-ghost pf-btn-icon" onClick={onBack}>
           <ArrowLeft size={20} />
         </button>
         <div>
-          <h1 style={{ fontSize: 20, fontWeight: 700 }}>Order #{order.orderNumber}</h1>
-          <p style={{ fontSize: 13, color: "var(--pf-text-tertiary)" }}>
-            {formatDate(order.createdAt)}
+          <h1 style={{ fontSize: 22, fontWeight: 800, margin: 0 }}>
+            #{order.orderNumber}
+          </h1>
+          <p style={{ fontSize: 13, color: "var(--pf-text-secondary)", margin: "2px 0 0" }}>
+            {formatCurrency(order.totalAmount)} • {totalFiles} {totalFiles === 1 ? "file" : "files"} • {totalPages} pages
           </p>
         </div>
       </div>
 
-      {/* Status Timeline */}
+      {/* Screen 16: Prominent READY Screen Banner when order is ready */}
+      {isReady && (
+        <div
+          className="pf-animate-in"
+          style={{
+            background: "linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)",
+            border: "2px solid #34d399",
+            borderRadius: 20,
+            padding: 24,
+            marginBottom: 20,
+            textAlign: "center",
+            boxShadow: "0 10px 25px rgba(16, 185, 129, 0.15)",
+          }}
+        >
+          <div
+            style={{
+              width: 56,
+              height: 56,
+              borderRadius: "50%",
+              background: "#10b981",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              margin: "0 auto 12px",
+              color: "white",
+            }}
+          >
+            <Check size={32} strokeWidth={3} />
+          </div>
+
+          <h2 style={{ fontSize: 22, fontWeight: 900, color: "#065f46", margin: "0 0 4px" }}>
+            Your order is ready!
+          </h2>
+          <p style={{ fontSize: 13, color: "#047857", margin: "0 0 16px" }}>
+            Show this pickup code or scan the QR code at the counter.
+          </p>
+
+          {/* Large Pickup Code Box */}
+          <div
+            style={{
+              background: "#ffffff",
+              borderRadius: 16,
+              padding: "16px 24px",
+              display: "inline-block",
+              border: "2px dashed #059669",
+              marginBottom: 16,
+            }}
+          >
+            <div style={{ fontSize: 11, fontWeight: 800, color: "#6b7280", letterSpacing: "0.1em", textTransform: "uppercase" }}>
+              PICKUP CODE
+            </div>
+            <div
+              style={{
+                fontSize: 42,
+                fontWeight: 900,
+                letterSpacing: "0.15em",
+                color: "#0f172a",
+                fontFamily: "monospace",
+                lineHeight: 1.1,
+                marginTop: 4,
+              }}
+            >
+              {pickupCode}
+            </div>
+          </div>
+
+          {/* QR Code */}
+          <div style={{ display: "flex", justifyContent: "center", marginBottom: 12 }}>
+            <div
+              style={{
+                padding: 10,
+                background: "#ffffff",
+                borderRadius: 14,
+                boxShadow: "0 4px 12px rgba(0,0,0,0.06)",
+              }}
+            >
+              <img
+                src={qrCodeUrl}
+                alt="Order QR Code"
+                style={{ width: 140, height: 140, display: "block" }}
+              />
+            </div>
+          </div>
+
+          <div style={{ fontSize: 12, color: "#065f46", fontWeight: 600 }}>
+            QuickPrint Hub • Shop 12, University Road
+          </div>
+        </div>
+      )}
+
+      {/* Real-time Order Tracking Stepper */}
       <div className="pf-glass pf-animate-in" style={{ padding: 20, marginBottom: 16 }}>
-        <h3 style={{ fontSize: 13, fontWeight: 600, color: "var(--pf-text-tertiary)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 16 }}>
-          Order Timeline
+        <h3
+          style={{
+            fontSize: 12,
+            fontWeight: 800,
+            color: "var(--pf-text-tertiary)",
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+            marginBottom: 18,
+          }}
+        >
+          ORDER STATUS
         </h3>
 
         {isCancelled ? (
           <div style={{ textAlign: "center", padding: "16px 0" }}>
             <div className="pf-badge pf-badge-red" style={{ fontSize: 14, padding: "8px 16px" }}>
-              Order Cancelled
+              Order {order.status === "REJECTED" ? "Rejected by Shop" : "Cancelled"}
             </div>
           </div>
         ) : (
           <div className="pf-timeline">
-            {TIMELINE_STEPS.map((step, idx) => {
-              const isDone = idx < currentStatusIdx;
-              const isCurrent = idx === currentStatusIdx;
-              const isPending = idx > currentStatusIdx;
-              const isLast = idx === TIMELINE_STEPS.length - 1;
+            {TRACKING_STEPS.map((step, idx) => {
+              const isDone = idx < currentIdx;
+              const isCurrent = idx === currentIdx;
+              const isPending = idx > currentIdx;
+              const isLast = idx === TRACKING_STEPS.length - 1;
 
               return (
-                <div key={step.status} className="pf-timeline-item">
+                <div key={step.key} className="pf-timeline-item">
                   <div>
                     <div
                       className={`pf-timeline-dot ${
-                        isDone ? "pf-timeline-dot-done" : isCurrent ? "pf-timeline-dot-active" : "pf-timeline-dot-pending"
+                        isDone
+                          ? "pf-timeline-dot-done"
+                          : isCurrent
+                          ? "pf-timeline-dot-active"
+                          : "pf-timeline-dot-pending"
                       }`}
                     >
                       {isDone ? (
@@ -106,41 +294,41 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
                       <div className={`pf-timeline-line ${isDone ? "pf-timeline-line-done" : ""}`} />
                     )}
                   </div>
+
                   <div style={{ paddingTop: 3 }}>
-                    <p style={{
-                      fontSize: 14,
-                      fontWeight: isCurrent ? 700 : 500,
-                      color: isPending ? "var(--pf-text-tertiary)" : "var(--pf-text-primary)",
-                    }}>
+                    <p
+                      style={{
+                        fontSize: 14,
+                        fontWeight: isCurrent ? 700 : 500,
+                        color: isPending ? "var(--pf-text-tertiary)" : "var(--pf-text-primary)",
+                        margin: 0,
+                      }}
+                    >
                       {step.label}
                     </p>
 
-                    {/* Explanatory subtext for current step */}
-                    {isCurrent && step.status === "ORDER_RECEIVED" && (
-                      <div style={{ marginTop: 3 }}>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: "#b45309", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                          <Clock size={12} /> Waiting for shop confirmation
-                        </span>
-                        <p style={{ fontSize: 11, color: "var(--pf-text-tertiary)", margin: "2px 0 0 0" }}>
-                          We&apos;ll notify you when your order is accepted.
-                        </p>
-                      </div>
-                    )}
-
-                    {isCurrent && step.status === "ACCEPTED" && (
-                      <p style={{ fontSize: 12, fontWeight: 600, color: "#16a34a", margin: "2px 0 0 0" }}>
-                        ✓ Order accepted • Preparing print queue
+                    {/* Step specific subtext */}
+                    {isCurrent && (
+                      <p style={{ fontSize: 12, color: "var(--pf-blue-600)", fontWeight: 600, margin: "2px 0 0" }}>
+                        {step.key === "SUBMITTED"
+                          ? "Waiting for shop confirmation..."
+                          : step.key === "ACCEPTED"
+                          ? "Your documents are in the print queue."
+                          : step.key === "PRINTING"
+                          ? "Your documents are being printed now."
+                          : step.key === "READY"
+                          ? "Ready at counter! Show pickup code."
+                          : ""}
                       </p>
                     )}
 
                     {isDone && (
-                      <p style={{ fontSize: 11, color: "var(--pf-text-tertiary)", marginTop: 2 }}>
-                        {step.status === "ORDER_RECEIVED" && order.createdAt && formatDate(order.createdAt)}
-                        {step.status === "ACCEPTED" && (order.acceptedAt ? formatDate(order.acceptedAt) : "Accepted & verified")}
-                        {step.status === "PRINTING" && order.printingStartedAt && formatDate(order.printingStartedAt)}
-                        {step.status === "QUALITY_CHECK" && order.qualityCheckedAt && formatDate(order.qualityCheckedAt)}
-                        {step.status === "READY" && order.readyAt && formatDate(order.readyAt)}
-                        {step.status === "COMPLETED" && order.completedAt && formatDate(order.completedAt)}
+                      <p style={{ fontSize: 11, color: "var(--pf-text-tertiary)", margin: "2px 0 0" }}>
+                        {step.key === "SUBMITTED" && formatDate(order.createdAt)}
+                        {step.key === "ACCEPTED" && order.acceptedAt && formatDate(order.acceptedAt)}
+                        {step.key === "PRINTING" && (order.printingStartedAt || order.printingAt) && formatDate(order.printingStartedAt || order.printingAt || "")}
+                        {step.key === "READY" && order.readyAt && formatDate(order.readyAt)}
+                        {step.key === "COLLECTED" && order.collectedAt && formatDate(order.collectedAt)}
                       </p>
                     )}
                   </div>
@@ -151,189 +339,174 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
         )}
       </div>
 
-      {/* Order Items */}
-      {items.length > 0 && (
-        <div className="pf-glass pf-animate-in pf-animate-in-delay-1" style={{ padding: 20, marginBottom: 16 }}>
-          <h3 style={{ fontSize: 13, fontWeight: 600, color: "var(--pf-text-tertiary)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 14 }}>
-            Documents
-          </h3>
-
-          {items.map((item) => (
-            <div key={item.id} style={{ marginBottom: 12 }}>
-              <p style={{ fontSize: 14, fontWeight: 600, marginBottom: 6 }}>{item.documentName}</p>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 16px", fontSize: 13 }}>
-                <span style={{ color: "var(--pf-text-tertiary)" }}>Paper Size</span>
-                <span style={{ fontWeight: 500 }}>{PAPER_SIZE_LABELS[item.paperSize]}</span>
-                <span style={{ color: "var(--pf-text-tertiary)" }}>Color</span>
-                <span style={{ fontWeight: 500 }}>{COLOR_MODE_LABELS[item.colorMode]}</span>
-                <span style={{ color: "var(--pf-text-tertiary)" }}>Sides</span>
-                <span style={{ fontWeight: 500 }}>{SIDES_LABELS[item.sides]}</span>
-                <span style={{ color: "var(--pf-text-tertiary)" }}>Orientation</span>
-                <span style={{ fontWeight: 500 }}>{ORIENTATION_LABELS[item.orientation]}</span>
-                <span style={{ color: "var(--pf-text-tertiary)" }}>Pages</span>
-                <span style={{ fontWeight: 500 }}>{item.selectedPages} ({item.pageCount} pages)</span>
-                <span style={{ color: "var(--pf-text-tertiary)" }}>Copies</span>
-                <span style={{ fontWeight: 500 }}>{item.copies}</span>
-              </div>
-              {item.services.length > 0 && (
-                <div style={{ marginTop: 8 }}>
-                  <span style={{ fontSize: 12, color: "var(--pf-text-tertiary)" }}>Services: </span>
-                  {item.services.map((s) => (
-                    <span key={s.serviceType} className="pf-badge pf-badge-blue" style={{ marginRight: 4 }}>
-                      {s.name}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Payment */}
-      <div className="pf-glass pf-animate-in pf-animate-in-delay-2" style={{ padding: 20 }}>
-        <h3 style={{ fontSize: 13, fontWeight: 600, color: "var(--pf-text-tertiary)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 14 }}>
-          Payment & Verification
+      {/* Shop Details & Direct WhatsApp Contact */}
+      <div className="pf-glass pf-animate-in pf-animate-in-delay-1" style={{ padding: 20, marginBottom: 16 }}>
+        <h3
+          style={{
+            fontSize: 12,
+            fontWeight: 800,
+            color: "var(--pf-text-tertiary)",
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+            marginBottom: 10,
+          }}
+        >
+          PICKUP LOCATION
         </h3>
 
-        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 14, marginBottom: 6 }}>
-          <span style={{ color: "var(--pf-text-secondary)" }}>Printing</span>
-          <span style={{ fontWeight: 600 }}>{formatCurrency(order.subtotal)}</span>
-        </div>
-        {order.serviceTotal > 0 && (
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 14, marginBottom: 6 }}>
-            <span style={{ color: "var(--pf-text-secondary)" }}>Services</span>
-            <span style={{ fontWeight: 600 }}>{formatCurrency(order.serviceTotal)}</span>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+          <div>
+            <h4 style={{ fontSize: 15, fontWeight: 700, margin: "0 0 2px" }}>
+              QuickPrint Hub
+            </h4>
+            <p style={{ fontSize: 13, color: "var(--pf-text-secondary)", margin: 0 }}>
+              Shop 12, University Road, Near Gate 3
+            </p>
           </div>
-        )}
-        <div className="pf-divider" style={{ margin: "10px 0" }} />
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span style={{ fontSize: 16, fontWeight: 700 }}>Total</span>
-          <span className="pf-price-total">{formatCurrency(order.totalAmount)}</span>
-        </div>
 
-        {/* UPI Payment Status Card */}
-        <div style={{ marginTop: 14 }}>
-          {order.paymentStatus === "PAID" ? (
-            <div
-              style={{
-                background: "#f0fdf4",
-                border: "1.5px solid #86efac",
-                borderRadius: "12px",
-                padding: "14px",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                <span style={{ color: "#15803d", fontWeight: 800, fontSize: 13, display: "flex", alignItems: "center", gap: 6 }}>
-                  <CheckCircle2 size={16} /> ✓ PAYMENT VERIFIED
-                </span>
-                <span style={{ fontSize: 11, color: "#166534", fontWeight: 600 }}>
-                  {order.paymentVerifiedAt ? new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(order.paymentVerifiedAt)) : "Verified"}
-                </span>
-              </div>
-              <div style={{ fontSize: 16, fontWeight: 800, color: "#14532d", marginBottom: 4 }}>
-                {formatCurrency(order.totalAmount)} received
-              </div>
-              <div style={{ fontSize: 12, color: "#166534" }}>
-                Verified by: {order.paymentVerifiedBy || "Shop Owner"} {order.upiApp ? `• ${order.upiApp}` : ""}
-              </div>
-              {order.upiRefNumber && (
-                <div style={{ fontSize: 11, color: "#15803d", marginTop: 4, fontFamily: "monospace" }}>
-                  UTR: {order.upiRefNumber.length > 6 ? `${order.upiRefNumber.slice(0, 6)}••••` : order.upiRefNumber}
-                </div>
-              )}
-            </div>
-          ) : order.paymentStatus === "FAILED" ? (
-            <div
-              style={{
-                background: "#fef2f2",
-                border: "1.5px solid #fca5a5",
-                borderRadius: "12px",
-                padding: "14px",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                <span style={{ color: "#dc2626", fontWeight: 800, fontSize: 13, display: "flex", alignItems: "center", gap: 6 }}>
-                  <AlertCircle size={16} /> Payment Not Verified by Shop
-                </span>
-                <span style={{ fontSize: 11, color: "#991b1b", fontWeight: 700 }}>Action Required</span>
-              </div>
-
-              <p style={{ fontSize: 12, color: "#991b1b", margin: "0 0 10px 0", lineHeight: 1.4 }}>
-                The shopkeeper could not confirm receipt of {formatCurrency(order.totalAmount)}. If money was debited from your bank, enter your 12-digit UTR reference below so the counter can re-check.
-              </p>
-
-              {utrSuccess ? (
-                <div style={{ background: "#ecfdf5", border: "1px solid #a7f3d0", padding: "8px 12px", borderRadius: 8, color: "#065f46", fontSize: 12, fontWeight: 700 }}>
-                  ✓ Reference submitted! The shop has been notified to re-verify.
-                </div>
-              ) : (
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={12}
-                    value={retryUtr}
-                    onChange={(e) => setRetryUtr(e.target.value.replace(/[^0-9]/g, "").slice(0, 12))}
-                    placeholder="Enter 12-digit UTR"
-                    className="pf-input"
-                    style={{ flex: 1, fontFamily: "monospace", fontSize: 13 }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (retryUtr.trim().length >= 6) {
-                        updatePaymentStatus(order.id, "PENDING", {
-                          upiRefNumber: retryUtr.trim(),
-                        });
-                        setUtrSuccess(true);
-                      }
-                    }}
-                    disabled={retryUtr.trim().length < 6}
-                    className="pf-btn pf-btn-primary pf-btn-sm"
-                    style={{ fontWeight: 700, whiteSpace: "nowrap" }}
-                  >
-                    Submit Reference
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div
-              style={{
-                background: "#fffbeb",
-                border: "1.5px solid #fde68a",
-                borderRadius: "12px",
-                padding: "14px",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, color: "#16a34a", fontWeight: 700, fontSize: 13 }}>
-                  <Check size={15} strokeWidth={2.5} />
-                  <span>Payment submitted</span>
-                </div>
-                <span style={{ fontSize: 11, color: "#b45309", fontWeight: 700, display: "flex", alignItems: "center", gap: 4 }}>
-                  <Clock size={12} /> Verification pending
-                </span>
-              </div>
-
-              <div style={{ fontSize: 15, fontWeight: 800, color: "#78350f", marginBottom: 6 }}>
-                {formatCurrency(order.totalAmount)}
-              </div>
-
-              <p style={{ fontSize: 12, color: "#78350f", margin: "0 0 6px 0", lineHeight: 1.4 }}>
-                ⏳ Waiting for shop confirmation. We&apos;ll notify you when your order is accepted.
-              </p>
-
-              {order.upiRefNumber && (
-                <div style={{ fontSize: 11, color: "#92400e", fontFamily: "monospace", marginTop: 4 }}>
-                  UTR: {order.upiRefNumber}
-                </div>
-              )}
-            </div>
-          )}
+          <a
+            href={whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="pf-btn pf-btn-secondary pf-btn-sm"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              color: "#16a34a",
+              borderColor: "#bbf7d0",
+              fontWeight: 700,
+            }}
+          >
+            <MessageSquare size={14} />
+            Contact Shop
+          </a>
         </div>
       </div>
+
+      {/* Payment & Verification Box */}
+      <div className="pf-glass pf-animate-in pf-animate-in-delay-2" style={{ padding: 20, marginBottom: 16 }}>
+        <h3
+          style={{
+            fontSize: 12,
+            fontWeight: 800,
+            color: "var(--pf-text-tertiary)",
+            textTransform: "uppercase",
+            letterSpacing: "0.06em",
+            marginBottom: 14,
+          }}
+        >
+          PAYMENT DETAILS
+        </h3>
+
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+          <span style={{ fontSize: 14, color: "var(--pf-text-secondary)" }}>Total Amount</span>
+          <span style={{ fontSize: 18, fontWeight: 800 }} className="pf-price-total">
+            {formatCurrency(order.totalAmount)}
+          </span>
+        </div>
+
+        {order.paymentMethod === "COUNTER" || order.paymentStatus === "PAY_AT_COUNTER" ? (
+          <div
+            style={{
+              background: "#eff6ff",
+              border: "1.5px solid #bfdbfe",
+              borderRadius: 12,
+              padding: 14,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+              <span style={{ fontSize: 13, fontWeight: 700, color: "var(--pf-blue-600)" }}>
+                PAY AT COUNTER
+              </span>
+              <span style={{ fontSize: 12, fontWeight: 800, color: "var(--pf-text-primary)" }}>
+                {formatCurrency(order.totalAmount)} due at pickup
+              </span>
+            </div>
+            <p style={{ fontSize: 12, color: "var(--pf-text-secondary)", margin: 0 }}>
+              Pay by cash or UPI directly when you collect your printed documents.
+            </p>
+          </div>
+        ) : order.paymentStatus === "PAID" ? (
+          <div
+            style={{
+              background: "#f0fdf4",
+              border: "1.5px solid #86efac",
+              borderRadius: 12,
+              padding: 14,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 6, color: "#15803d", fontWeight: 800, fontSize: 13, marginBottom: 4 }}>
+              <CheckCircle2 size={16} />
+              <span>✓ PAYMENT VERIFIED & COMPLETE</span>
+            </div>
+            <div style={{ fontSize: 12, color: "#166534" }}>
+              {formatCurrency(order.totalAmount)} verified via UPI
+              {order.upiRefNumber ? ` • Ref: ${order.upiRefNumber}` : ""}
+            </div>
+          </div>
+        ) : (
+          <div
+            style={{
+              background: "#fffbeb",
+              border: "1.5px solid #fde68a",
+              borderRadius: 12,
+              padding: 14,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+              <span style={{ fontSize: 13, fontWeight: 700, color: "#b45309", display: "flex", alignItems: "center", gap: 6 }}>
+                <Clock size={14} /> Payment Pending Verification
+              </span>
+              <span style={{ fontSize: 12, fontWeight: 800, color: "#78350f" }}>
+                {formatCurrency(order.totalAmount)}
+              </span>
+            </div>
+            <p style={{ fontSize: 12, color: "#92400e", margin: 0, lineHeight: 1.4 }}>
+              Your UPI payment has been submitted. The print center verifies the bank transaction before handing over documents.
+            </p>
+            {order.upiRefNumber && (
+              <div style={{ fontSize: 11, color: "#78350f", marginTop: 6, fontFamily: "monospace" }}>
+                UTR: {order.upiRefNumber}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Documents List */}
+      {items.length > 0 && (
+        <div className="pf-glass pf-animate-in pf-animate-in-delay-3" style={{ padding: 20 }}>
+          <h3
+            style={{
+              fontSize: 12,
+              fontWeight: 800,
+              color: "var(--pf-text-tertiary)",
+              textTransform: "uppercase",
+              letterSpacing: "0.06em",
+              marginBottom: 12,
+            }}
+          >
+            DOCUMENTS
+          </h3>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {items.map((item) => (
+              <div key={item.id} style={{ paddingBottom: 10, borderBottom: "1px solid var(--pf-border-subtle)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                  <span style={{ fontSize: 14, fontWeight: 700 }}>{item.documentName}</span>
+                  <span style={{ fontSize: 13, color: "var(--pf-text-secondary)" }}>
+                    {item.pageCount || 1} {item.pageCount === 1 ? "page" : "pages"}
+                  </span>
+                </div>
+                <div style={{ fontSize: 12, color: "var(--pf-text-tertiary)" }}>
+                  {PAPER_SIZE_LABELS[item.paperSize]} • {COLOR_MODE_LABELS[item.colorMode]} • {SIDES_LABELS[item.sides]} • {item.copies} {item.copies === 1 ? "copy" : "copies"}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

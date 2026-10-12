@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from "react";
 import {
   Search, Printer, CheckCircle2, Clock, Eye,
-  ArrowRight, Check, XCircle, FileText, Filter
+  ArrowRight, Check, XCircle, FileText, Filter, Banknote
 } from "lucide-react";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { useSubscription } from "@/hooks/use-subscription";
@@ -29,7 +29,7 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
   const filteredOrders = useMemo(() => {
     return orders.filter((order) => {
       // Tab filter
-      if (activeTab === "ORDER_RECEIVED" && order.status !== "ORDER_RECEIVED") return false;
+      if (activeTab === "ORDER_RECEIVED" && !["ORDER_RECEIVED", "SUBMITTED"].includes(order.status)) return false;
       if (activeTab === "ACCEPTED" && order.status !== "ACCEPTED") return false;
       if (activeTab === "PRINTING" && order.status !== "PRINTING") return false;
       if (activeTab === "READY" && !["QUALITY_CHECK", "READY"].includes(order.status)) return false;
@@ -53,7 +53,7 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
   const counts = useMemo(() => {
     return {
       ALL: orders.length,
-      ORDER_RECEIVED: orders.filter((o) => o.status === "ORDER_RECEIVED").length,
+      ORDER_RECEIVED: orders.filter((o) => ["ORDER_RECEIVED", "SUBMITTED"].includes(o.status)).length,
       ACCEPTED: orders.filter((o) => o.status === "ACCEPTED").length,
       PRINTING: orders.filter((o) => o.status === "PRINTING").length,
       READY: orders.filter((o) => ["QUALITY_CHECK", "READY"].includes(o.status)).length,
@@ -63,11 +63,8 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
 
   const handleQuickAdvance = (order: PrintOrder) => {
     if (!checkCanMutate("Advancing order status")) return;
-    if (order.status === "ORDER_RECEIVED") {
-      updatePaymentStatus(order.id, "PAID", {
-        verifiedBy: "Shop Owner",
-        advanceToStatus: "ACCEPTED",
-      });
+    if (order.status === "ORDER_RECEIVED" || order.status === "SUBMITTED") {
+      updateOrderStatus(order.id, "ACCEPTED");
       return;
     }
     const transitions = ORDER_STATUS_TRANSITIONS[order.status];
@@ -82,8 +79,9 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
 
   const getQuickActionLabel = (status: OrderStatus) => {
     switch (status) {
+      case "SUBMITTED":
       case "ORDER_RECEIVED":
-        return { label: "Verify & Accept", icon: CheckCircle2, variant: "pf-btn-success" };
+        return { label: "Accept Order", icon: Check, variant: "pf-btn-primary" };
       case "ACCEPTED":
         return { label: "Start Printing", icon: Printer, variant: "pf-btn-primary" };
       case "PRINTING":
@@ -253,11 +251,19 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
                     </span>
                     {order.paymentStatus === "PAID" ? (
                       <span className="pf-badge pf-badge-green" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
-                        <CheckCircle2 size={11} /> UPI Paid
+                        <CheckCircle2 size={11} /> ✓ PAID
+                      </span>
+                    ) : order.paymentStatus === "PAID_AT_COUNTER" ? (
+                      <span className="pf-badge pf-badge-green" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
+                        <CheckCircle2 size={11} /> ✓ PAID AT COUNTER
+                      </span>
+                    ) : order.paymentStatus === "PAY_AT_COUNTER" ? (
+                      <span className="pf-badge pf-badge-blue" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
+                        <Banknote size={11} /> PAY AT COUNTER
                       </span>
                     ) : (
                       <span className="pf-badge pf-badge-yellow" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
-                        <Clock size={11} /> Verify UPI
+                        <Clock size={11} /> PENDING VERIFICATION
                       </span>
                     )}
                     {isUrgent && (

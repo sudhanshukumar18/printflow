@@ -22,20 +22,33 @@ function StatusBadge({ status }: { status: OrderStatus }) {
 
 export function CustomerOrders() {
   const { user } = useAuth();
-  const { getCustomerOrders } = useOrderStore();
+  const { orders } = useOrderStore();
   const [activeFilter, setActiveFilter] = useState<FilterTab>("all");
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
 
-  const allOrders = user ? getCustomerOrders(user.id) : [];
+  // Retrieve orders for logged-in user or guest customer
+  const allOrders = React.useMemo(() => {
+    if (typeof window === "undefined") return [];
+
+    const guestOrderIdsRaw = localStorage.getItem("printflow_guest_orders");
+    const guestOrderIds: string[] = guestOrderIdsRaw ? JSON.parse(guestOrderIdsRaw) : [];
+    const guestPhone = localStorage.getItem("printflow_customer_phone");
+
+    return orders.filter((o) => {
+      if (user && o.customerId === user.id) return true;
+      if (guestOrderIds.includes(o.id) || guestOrderIds.includes(o.orderId || "") || guestOrderIds.includes(o.orderNumber)) return true;
+      return false;
+    }).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [user, orders]);
 
   const filteredOrders = allOrders.filter((order) => {
     switch (activeFilter) {
       case "active":
-        return !["COMPLETED", "CANCELLED"].includes(order.status);
+        return !["COLLECTED", "COMPLETED", "CANCELLED", "REJECTED"].includes(order.status);
       case "completed":
-        return order.status === "COMPLETED";
+        return order.status === "COLLECTED" || order.status === "COMPLETED";
       case "cancelled":
-        return order.status === "CANCELLED";
+        return order.status === "CANCELLED" || order.status === "REJECTED";
       default:
         return true;
     }

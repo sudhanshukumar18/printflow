@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import {
   Clock, Printer, IndianRupee,
   Layers, ChevronRight, CheckCircle2,
-  HardDrive, Copy, QrCode
+  HardDrive, Copy, QrCode, FileText, Banknote, Check
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
@@ -170,14 +170,14 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
   };
 
   // Live order counts
-  const newOrders = orders.filter((o) => o.status === "ORDER_RECEIVED");
+  const newOrders = orders.filter((o) => o.status === "ORDER_RECEIVED" || o.status === "SUBMITTED");
   const printingOrders = orders.filter((o) => o.status === "PRINTING");
   const readyOrders = orders.filter((o) => o.status === "READY");
   const activeQueueCount = orders.filter((o) =>
-    ["ORDER_RECEIVED", "ACCEPTED", "PRINTING", "QUALITY_CHECK"].includes(o.status)
+    ["SUBMITTED", "ORDER_RECEIVED", "ACCEPTED", "PRINTING", "QUALITY_CHECK"].includes(o.status)
   ).length;
 
-  const urgentOrders = [...newOrders, ...printingOrders].slice(0, 3);
+  const urgentOrders = [...newOrders, ...printingOrders].slice(0, 4);
 
   const handleQuickAdvance = (order: PrintOrder) => {
     const transitions = ORDER_STATUS_TRANSITIONS[order.status];
@@ -471,78 +471,128 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
             </div>
           </div>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16 }}>
             {urgentOrders.map((order) => {
               const items = getOrderItems(order.id);
-              const isNew = order.status === "ORDER_RECEIVED";
+              const isNew = order.status === "ORDER_RECEIVED" || order.status === "SUBMITTED";
+              const totalPages = order.totalPages || items.reduce((sum, i) => sum + (i.pageCount || 1), 0);
+              const firstItem = items[0];
 
               return (
                 <div
                   key={order.id}
                   className="pf-glass pf-card-hover"
                   style={{
-                    padding: "18px 22px",
-                    borderRadius: 16,
+                    padding: "20px",
+                    borderRadius: 18,
                     border: isNew ? "1.5px solid var(--pf-blue-400)" : "1px solid var(--pf-border-subtle)",
                     display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    gap: 14,
+                    flexDirection: "column",
+                    gap: 12,
+                    background: "#ffffff",
+                    boxShadow: isNew ? "0 4px 18px rgba(59, 130, 246, 0.08)" : "var(--pf-shadow-sm)",
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-                    <div
-                      style={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: "var(--pf-radius-md)",
-                        background: isNew ? "rgba(59, 130, 246, 0.1)" : "rgba(249, 115, 22, 0.1)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        color: isNew ? "var(--pf-blue-600)" : "var(--pf-pending)",
-                      }}
-                    >
-                      <Printer size={22} />
+                  {/* Header: #PF1971 • Time elapsed */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span style={{ fontWeight: 900, fontSize: 17, color: "var(--pf-text-primary)" }}>
+                        #{order.orderNumber}
+                      </span>
+                      <span className={`pf-badge ${isNew ? "pf-badge-blue" : "pf-badge-orange"}`} style={{ fontSize: 11 }}>
+                        {ORDER_STATUS_LABELS[order.status]}
+                      </span>
                     </div>
+                    <span style={{ fontSize: 12, color: "var(--pf-text-tertiary)" }}>
+                      {formatRelativeTime(order.createdAt)}
+                    </span>
+                  </div>
 
-                    <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        <span style={{ fontWeight: 800, fontSize: 16 }}>#{order.orderNumber}</span>
-                        <span className="pf-badge pf-badge-blue" style={{ fontSize: 12 }}>
-                          {ORDER_STATUS_LABELS[order.status]}
-                        </span>
-                        <span style={{ fontSize: 14, color: "var(--pf-text-secondary)" }}>
-                          • {order.customerName}
-                        </span>
-                      </div>
+                  {/* Customer Info */}
+                  <div style={{ fontSize: 13, color: "var(--pf-text-secondary)" }}>
+                    <strong style={{ color: "var(--pf-text-primary)" }}>{order.customerName || "Customer"}</strong>
+                    {order.customerPhone ? ` · ${order.customerPhone}` : ""}
+                  </div>
 
-                      <div style={{ fontSize: 13, color: "var(--pf-text-tertiary)", marginTop: 3 }}>
-                        {items.map((i) => `${i.documentName} (${i.pageCount} pgs × ${i.copies} ${i.paperSize} ${i.colorMode})`).join(", ")}
-                      </div>
+                  {/* Files Section (Screen 17) */}
+                  <div style={{ background: "#f8fafc", borderRadius: 12, padding: "10px 12px", border: "1px solid #e2e8f0" }}>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                      {items.map((item, idx) => (
+                        <div key={item.id || idx} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5 }}>
+                          <span style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, color: "var(--pf-text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "70%" }}>
+                            <FileText size={14} color="var(--pf-blue-600)" style={{ flexShrink: 0 }} />
+                            {item.documentName}
+                          </span>
+                          <span style={{ color: "var(--pf-text-secondary)", fontWeight: 600, flexShrink: 0 }}>
+                            {item.pageCount || 1} {item.pageCount === 1 ? "page" : "pages"}
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   </div>
 
-                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                    <span style={{ fontWeight: 800, fontSize: 16, color: "var(--pf-text-primary)" }}>
-                      {formatCurrency(order.totalAmount)}
-                    </span>
+                  {/* Specs & Pricing Line */}
+                  <div style={{ fontSize: 12, color: "var(--pf-text-tertiary)", lineHeight: 1.4 }}>
+                    {totalPages} pages · {firstItem?.paperSize || "A4"} · {firstItem?.colorMode === "COLOR" ? "Color" : "B&W"} · {firstItem?.sides === "DOUBLE" ? "Double-sided" : "Single-sided"} · {firstItem?.copies || 1} copy
+                  </div>
 
+                  {/* Price & Payment Badge */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: 4 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <span style={{ fontWeight: 900, fontSize: 17, color: "var(--pf-text-primary)" }}>
+                        {formatCurrency(order.totalAmount)}
+                      </span>
+                      {order.paymentStatus === "PAID" ? (
+                        <span className="pf-badge pf-badge-green" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
+                          <CheckCircle2 size={11} /> ✓ PAID
+                        </span>
+                      ) : order.paymentStatus === "PAID_AT_COUNTER" ? (
+                        <span className="pf-badge pf-badge-green" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
+                          <CheckCircle2 size={11} /> ✓ PAID AT COUNTER
+                        </span>
+                      ) : order.paymentStatus === "PAY_AT_COUNTER" ? (
+                        <span className="pf-badge pf-badge-blue" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
+                          <Banknote size={11} /> PAY AT COUNTER
+                        </span>
+                      ) : (
+                        <span className="pf-badge pf-badge-yellow" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
+                          <Clock size={11} /> PENDING VERIFICATION
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Customer Note if present */}
+                  {order.customerNotes && (
+                    <div style={{ fontSize: 12, color: "#475569", background: "#f1f5f9", padding: "6px 10px", borderRadius: 8, fontStyle: "italic" }}>
+                      Note: &ldquo;{order.customerNotes}&rdquo;
+                    </div>
+                  )}
+
+                  {/* Action Buttons */}
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: "auto", paddingTop: 8 }}>
                     <button
                       onClick={() => setInspectingOrder(order)}
-                      className="pf-btn pf-btn-secondary"
-                      style={{ padding: "8px 16px", fontSize: 13 }}
+                      className="pf-btn pf-btn-secondary pf-btn-sm"
+                      style={{ flex: 1, fontWeight: 700 }}
                     >
-                      Job Ticket
+                      View Order
                     </button>
 
                     <button
                       onClick={() => handleQuickAdvance(order)}
-                      className="pf-btn pf-btn-primary"
-                      style={{ padding: "8px 18px", fontSize: 13 }}
+                      className="pf-btn pf-btn-primary pf-btn-sm"
+                      style={{ flex: 1, fontWeight: 800 }}
                     >
-                      {isNew ? "Accept" : "Mark Ready"}
+                      {isNew ? (
+                        <>
+                          <Check size={14} /> Accept
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 size={14} /> Mark Ready
+                        </>
+                      )}
                     </button>
                   </div>
                 </div>

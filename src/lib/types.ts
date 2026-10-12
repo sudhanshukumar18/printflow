@@ -161,57 +161,118 @@ export interface PricingRule {
 
 // ── Order Status ──
 export type OrderStatus =
-  | "PAYMENT_PENDING"
+  | "SUBMITTED"
   | "ORDER_RECEIVED"
+  | "PAYMENT_PENDING"
   | "ACCEPTED"
   | "PRINTING"
   | "QUALITY_CHECK"
   | "READY"
+  | "COLLECTED"
   | "COMPLETED"
+  | "REJECTED"
   | "CANCELLED";
 
 // ── Payment Status ──
 export type PaymentStatus =
-  | "CREATED"
-  | "PENDING"
-  | "PAID"
-  | "FAILED"
-  | "REFUNDED";
+  | "PENDING"          // online payment not verified
+  | "PAID"             // online payment verified by the owner
+  | "PAY_AT_COUNTER"   // customer chose to pay at pickup
+  | "PAID_AT_COUNTER"  // counter payment recorded
+  | "FAILED"           // payment attempt failed
+  | "REFUNDED"         // refund actually processed
+  | "CREATED";         // initial draft / provisional
+
+// ── Order File Structure ──
+export interface OrderFile {
+  fileId: string;
+  fileName: string;
+  fileUrl?: string;
+  storagePath?: string;
+  fileType?: string;
+  pageCount: number;
+  fileSize: number;
+}
+
+// ── Server-Validated Pricing ──
+export interface OrderPricing {
+  subtotal: number;
+  serviceTotal: number;
+  deliveryFee?: number;
+  pageRate?: number;
+  total: number;
+}
+
+// ── Payment Details ──
+export interface OrderPaymentDetails {
+  method: "UPI" | "COUNTER" | "CASH";
+  status: PaymentStatus;
+  utr?: string;
+  upiApp?: string;
+  verifiedAt?: string;
+  verifiedBy?: string;
+}
 
 // ── Order ──
 export interface PrintOrder {
   id: string;
-  orderNumber: string;
+  orderId?: string; // e.g. "PF1971"
+  orderNumber: string; // e.g. "PF1971"
+  shopId?: string;
+  printCenterId: string;
   customerId: string;
   customerName?: string;
-  printCenterId: string;
+  customerPhone?: string;
+  trackingToken?: string;
+  trackingTokenHash?: string;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
+  
+  // File details & page tally
+  files?: OrderFile[];
+  totalPages?: number;
+  
+  // Print configuration snapshot
+  printSettings?: PrintConfiguration;
+
+  // Server-validated pricing breakdown
+  pricing?: OrderPricing;
   subtotal: number;
   serviceTotal: number;
   deliveryFee: number;
   totalAmount: number;
   currency: string;
-  customerNotes?: string;
-  createdAt: string;
-  acceptedAt?: string;
-  printingStartedAt?: string;
-  qualityCheckedAt?: string;
-  readyAt?: string;
-  completedAt?: string;
-  cancelledAt?: string;
-  documentPurged?: boolean;
-  documentPurgedAt?: string;
-  totalFileSize?: number;
+
+  // Payment details
+  payment?: OrderPaymentDetails;
   paymentMethod?: "UPI" | "COUNTER" | "CASH";
   upiRefNumber?: string;
   upiApp?: string;
   paymentVerifiedAt?: string;
   paymentVerifiedBy?: string;
+
+  customerNotes?: string;
+  pickupCode?: string; // 4-digit code generated when order is marked READY
+
+  createdAt: string;
+  acceptedAt?: string;
+  printingStartedAt?: string;
+  printingAt?: string;
+  qualityCheckedAt?: string;
+  readyAt?: string;
+  collectedAt?: string;
+  completedAt?: string;
+  rejectedAt?: string;
+  cancelledAt?: string;
+
+  retentionDeleteAt?: string;
+  documentPurged?: boolean;
+  documentPurgedAt?: string;
+  totalFileSize?: number;
 }
 
 // ── Document Retention Policy ──
-export type DocumentRetentionPolicy = "immediate" | "24h" | "48h" | "7d" | "manual";
+export type DocumentRetentionPolicy = "immediate" | "24h" | "48h" | "3d" | "7d" | "30d" | "manual" | "never";
 
 // ── Order Item ──
 export interface OrderItem {
@@ -384,36 +445,65 @@ export interface DashboardAnalytics {
 
 // ── Order State Machine ──
 export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
-  PAYMENT_PENDING: ["ORDER_RECEIVED", "CANCELLED"],
-  ORDER_RECEIVED: ["ACCEPTED", "CANCELLED"],
+  SUBMITTED: ["ACCEPTED", "REJECTED", "CANCELLED"],
+  ORDER_RECEIVED: ["ACCEPTED", "REJECTED", "CANCELLED"],
+  PAYMENT_PENDING: ["SUBMITTED", "ORDER_RECEIVED", "ACCEPTED", "CANCELLED"],
   ACCEPTED: ["PRINTING", "CANCELLED"],
-  PRINTING: ["QUALITY_CHECK"],
+  PRINTING: ["READY", "QUALITY_CHECK"],
   QUALITY_CHECK: ["READY"],
-  READY: ["COMPLETED"],
+  READY: ["COLLECTED", "COMPLETED"],
+  COLLECTED: [],
   COMPLETED: [],
+  REJECTED: [],
   CANCELLED: [],
 };
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
+  SUBMITTED: "Waiting for Acceptance",
+  ORDER_RECEIVED: "Waiting for Acceptance",
   PAYMENT_PENDING: "Payment Pending",
-  ORDER_RECEIVED: "Order Submitted",
   ACCEPTED: "Accepted",
   PRINTING: "Printing",
   QUALITY_CHECK: "Quality Check",
   READY: "Ready for Pickup",
-  COMPLETED: "Completed",
+  COLLECTED: "Collected",
+  COMPLETED: "Collected",
+  REJECTED: "Rejected",
   CANCELLED: "Cancelled",
 };
 
 export const ORDER_STATUS_COLORS: Record<OrderStatus, string> = {
-  PAYMENT_PENDING: "yellow",
+  SUBMITTED: "blue",
   ORDER_RECEIVED: "blue",
+  PAYMENT_PENDING: "yellow",
   ACCEPTED: "blue",
   PRINTING: "orange",
   QUALITY_CHECK: "orange",
   READY: "green",
+  COLLECTED: "green",
   COMPLETED: "green",
+  REJECTED: "red",
   CANCELLED: "red",
+};
+
+export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
+  PENDING: "Payment Pending Verification",
+  PAID: "Paid via UPI",
+  PAY_AT_COUNTER: "Pay at Counter",
+  PAID_AT_COUNTER: "Paid at Counter",
+  FAILED: "Payment Failed",
+  REFUNDED: "Refunded",
+  CREATED: "Payment Pending",
+};
+
+export const PAYMENT_STATUS_COLORS: Record<PaymentStatus, string> = {
+  PENDING: "yellow",
+  PAID: "green",
+  PAY_AT_COUNTER: "blue",
+  PAID_AT_COUNTER: "green",
+  FAILED: "red",
+  REFUNDED: "gray",
+  CREATED: "yellow",
 };
 
 export const PAPER_SIZE_LABELS: Record<PaperSize, string> = {
