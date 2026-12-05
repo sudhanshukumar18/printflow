@@ -1,17 +1,33 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import {
-  X, Printer, FileText, CheckCircle2,
-  Clock, AlertCircle, Copy, Share2, ArrowRight,
-  HardDrive, ShieldCheck, Trash2, Download, Eye,
-  Check, XCircle, MessageSquare, Banknote, ChevronRight
+  X,
+  Printer,
+  FileText,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Download,
+  Eye,
+  Check,
+  MessageSquare,
+  Banknote,
+  Layers,
+  Palette,
+  BookOpen,
+  Maximize2,
+  Hash,
+  User as UserIcon,
+  Phone,
+  Sparkles,
+  XCircle,
 } from "lucide-react";
 import type { PrintOrder, OrderItem, OrderStatus } from "@/lib/types";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import {
   ORDER_STATUS_LABELS,
-  ORDER_STATUS_TRANSITIONS,
   PAPER_SIZE_LABELS,
   COLOR_MODE_LABELS,
   SIDES_LABELS,
@@ -27,6 +43,12 @@ interface OrderInspectModalProps {
   isReadOnly?: boolean;
 }
 
+const emptySubscribe = () => () => {};
+
+function pluralize(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
 export function OrderInspectModal({
   order,
   items,
@@ -34,44 +56,110 @@ export function OrderInspectModal({
   onUpdateStatus,
   isReadOnly = false,
 }: OrderInspectModalProps) {
-  const { purgeOrderDocuments, updatePaymentStatus } = useOrderStore();
+  const isClient = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+
+  const { updatePaymentStatus } = useOrderStore();
   const [copied, setCopied] = useState(false);
-  const [isPurged, setIsPurged] = useState(Boolean(order.documentPurged));
+  const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const [showPrintConfirm, setShowPrintConfirm] = useState(false);
   const [selectedPrinter, setSelectedPrinter] = useState("HP LaserJet 4050");
-  const [activePreviewDoc, setActivePreviewDoc] = useState<string | null>(null);
+  const [activePreview, setActivePreview] = useState<{ name: string; url?: string; mime?: string } | null>(null);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (activePreview) {
+        setActivePreview(null);
+      } else if (showPrintConfirm) {
+        setShowPrintConfirm(false);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [activePreview, showPrintConfirm, onClose]);
 
   const isNew = order.status === "SUBMITTED" || order.status === "ORDER_RECEIVED";
   const isAccepted = order.status === "ACCEPTED";
   const isPrinting = order.status === "PRINTING";
   const isReady = order.status === "READY";
+  const isRejected = order.status === "REJECTED" || order.status === "CANCELLED";
   const isCounter = order.paymentMethod === "COUNTER" || order.paymentStatus === "PAY_AT_COUNTER";
   const isPaid = order.paymentStatus === "PAID" || order.paymentStatus === "PAID_AT_COUNTER";
 
-  const totalPages = order.totalPages || items.reduce((s, i) => s + (i.pageCount || 1), 0);
-  const totalFiles = order.files?.length || items.length || 1;
+  const primaryItem = items[0];
+  const paperSize = primaryItem?.paperSize || order.printSettings?.paperSize || "A4";
+  const colorMode = primaryItem?.colorMode || order.printSettings?.colorMode || "BW";
+  const sides = primaryItem?.sides || order.printSettings?.sides || "SINGLE";
+  const orientation = primaryItem?.orientation || order.printSettings?.orientation || "AUTO";
+  const copies = primaryItem?.copies || order.printSettings?.copies || 1;
+  const totalPages = order.totalPages || items.reduce((s, i) => s + (i.pageCount || 1), 0) || 1;
+
+  // Normalize file entries across OrderItem[] and order.files[]
+  const displayFiles =
+    items.length > 0
+      ? items.map((item, idx) => {
+          const matchedFile =
+            order.files?.find((f) => f.fileId === item.documentId || f.fileName === item.documentName) ||
+            order.files?.[idx];
+          return {
+            id: item.id || `${idx}`,
+            name: item.documentName,
+            pages: item.pageCount || 1,
+            copies: item.copies || copies,
+            url: matchedFile?.fileUrl,
+            mime: matchedFile?.fileType || item.mimeType,
+          };
+        })
+      : (order.files || []).map((f, idx) => ({
+          id: f.fileId || `${idx}`,
+          name: f.fileName,
+          pages: f.pageCount || 1,
+          copies,
+          url: f.fileUrl,
+          mime: f.fileType,
+        }));
+
+  const totalFiles = displayFiles.length || 1;
+
+  const extraServices = Array.from(
+    new Set(items.flatMap((i) => (i.services || []).map((s) => s.name)).filter(Boolean))
+  );
 
   // WhatsApp click-to-chat link
   const customerPhoneClean = order.customerPhone ? order.customerPhone.replace(/\D/g, "") : "";
   const whatsappUrl = customerPhoneClean
     ? `https://wa.me/${customerPhoneClean}?text=${encodeURIComponent(
         isReady
-          ? `PrintFlow: Your order #${order.orderNumber} is ready for pickup! Pickup code: ${order.pickupCode || ""}. Location: QuickPrint Hub.`
-          : `QuickPrint Hub: Regarding your print order #${order.orderNumber}...`
+          ? `PrintFlow: Your order #${order.orderNumber} is ready for pickup! Pickup code: ${order.pickupCode || ""}.`
+          : `PrintFlow: Regarding your print order #${order.orderNumber}...`
       )}`
     : null;
 
+  const customerName = order.customerName || "Walk-in Customer";
+  const customerInitial = customerName.trim().charAt(0).toUpperCase() || "C";
+
   const handleCopyJobTicket = () => {
     const ticket = `PrintFlow Job Ticket #${order.orderNumber}
-Customer: ${order.customerName || "Customer"} (${order.customerPhone || "No phone"})
-Status: ${order.status}
+Customer: ${customerName} (${order.customerPhone || "No phone"})
+Status: ${ORDER_STATUS_LABELS[order.status] || order.status}
 Total Amount: ₹${order.totalAmount}
 Payment: ${order.paymentStatus}
 Items:
-${items
+${displayFiles
   .map(
-    (i) =>
-      `- ${i.documentName}: ${i.pageCount} pages, ${i.copies} copies, ${i.paperSize} ${i.colorMode}, ${i.sides} sided.`
+    (f) =>
+      `- ${f.name}: ${pluralize(f.pages, "page", "pages")}, ${pluralize(f.copies, "copy", "copies")}, ${paperSize} ${colorMode}, ${SIDES_LABELS[sides]}`
   )
   .join("\n")}`;
 
@@ -80,118 +168,264 @@ ${items
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleDownloadFile = (file: { name: string; url?: string }) => {
+    if (file.url) {
+      const a = document.createElement("a");
+      a.href = file.url;
+      a.download = file.name;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.click();
+      return;
+    }
+    setDownloadNotice(`File "${file.name}" is stored locally in preview mode.`);
+    setTimeout(() => setDownloadNotice(null), 2800);
+  };
+
   const handlePrintConfirm = () => {
     onUpdateStatus(order.id, "PRINTING");
     setShowPrintConfirm(false);
   };
 
-  return (
+  if (!isClient) return null;
+
+  const statusBadgeStyle = isReady
+    ? { bg: "#dcfce7", color: "#15803d", border: "#86efac" }
+    : isPrinting
+    ? { bg: "#ffedd5", color: "#c2410c", border: "#fdba74" }
+    : isRejected
+    ? { bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5" }
+    : isNew
+    ? { bg: "#e0f2fe", color: "#0369a1", border: "#7dd3fc" }
+    : { bg: "#fef3c7", color: "#b45309", border: "#fcd34d" };
+
+  const modalContent = (
     <div
+      id="pf-order-inspect-portal"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Order #${order.orderNumber}`}
       style={{
         position: "fixed",
         inset: 0,
-        zIndex: 100,
+        zIndex: 99999,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: "rgba(15, 23, 42, 0.6)",
-        backdropFilter: "blur(6px)",
-        padding: 16,
+        backgroundColor: "rgba(15, 23, 42, 0.62)",
+        backdropFilter: "blur(8px)",
+        WebkitBackdropFilter: "blur(8px)",
+        padding: "16px",
       }}
       onClick={onClose}
     >
+      {/* Main Order Inspect Card */}
       <div
         className="pf-animate-in"
         style={{
           width: "100%",
-          maxWidth: 680,
-          maxHeight: "92vh",
-          backgroundColor: "white",
-          borderRadius: 20,
-          boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.25)",
+          maxWidth: 660,
+          maxHeight: "90vh",
+          backgroundColor: "#ffffff",
+          borderRadius: 22,
+          border: "1px solid rgba(226, 232, 240, 0.9)",
+          boxShadow: "0 28px 60px -15px rgba(15, 23, 42, 0.38)",
           display: "flex",
           flexDirection: "column",
           overflow: "hidden",
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header (Matching Screen 18) */}
+        {/* Top Accent Strip */}
         <div
           style={{
-            padding: "18px 24px",
-            borderBottom: "1px solid var(--pf-border-subtle)",
+            height: 4,
+            width: "100%",
+            background: "var(--pf-accent-gradient, linear-gradient(90deg, #2563eb, #4f46e5))",
+            flexShrink: 0,
+          }}
+        />
+
+        {/* Header */}
+        <div
+          style={{
+            padding: "16px 22px",
+            borderBottom: "1px solid #e2e8f0",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
             background: "#ffffff",
+            flexShrink: 0,
+            gap: 12,
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <button className="pf-btn pf-btn-ghost pf-btn-icon" onClick={onClose}>
-              <X size={20} />
-            </button>
-            <div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <h2 style={{ fontSize: 20, fontWeight: 900, margin: 0, color: "var(--pf-text-primary)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+            <div
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 12,
+                background: "var(--pf-accent-light, #eff6ff)",
+                border: "1px solid #dbeafe",
+                color: "var(--pf-accent, #2563eb)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              <Printer size={19} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <h2 style={{ fontSize: 18, fontWeight: 900, margin: 0, color: "#0f172a", letterSpacing: "-0.02em" }}>
                   #{order.orderNumber}
                 </h2>
                 <span
-                  className={`pf-badge ${
-                    isReady
-                      ? "pf-badge-green"
-                      : isPrinting
-                      ? "pf-badge-orange"
-                      : isNew
-                      ? "pf-badge-blue"
-                      : "pf-badge-yellow"
-                  }`}
-                  style={{ fontSize: 11 }}
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    padding: "3px 10px",
+                    borderRadius: 999,
+                    background: statusBadgeStyle.bg,
+                    color: statusBadgeStyle.color,
+                    border: `1px solid ${statusBadgeStyle.border}`,
+                  }}
                 >
                   {ORDER_STATUS_LABELS[order.status]}
                 </span>
               </div>
-              <p style={{ fontSize: 12, color: "var(--pf-text-tertiary)", margin: "2px 0 0" }}>
+              <p style={{ fontSize: 12, color: "#64748b", margin: "2px 0 0" }}>
                 Received {formatDate(order.createdAt)}
               </p>
             </div>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
             <button
+              type="button"
               onClick={handleCopyJobTicket}
-              className="pf-btn pf-btn-secondary pf-btn-sm"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "7px 12px",
+                borderRadius: 10,
+                border: "1px solid #e2e8f0",
+                background: copied ? "#ecfdf5" : "#ffffff",
+                color: copied ? "#047857" : "#475569",
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
               title="Copy Job Ticket"
             >
-              {copied ? <Check size={14} /> : <Copy size={14} />}
+              {copied ? <Check size={14} color="#059669" /> : <Copy size={14} />}
               <span>{copied ? "Copied" : "Ticket"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close order details"
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                border: "1px solid #e2e8f0",
+                background: "#f8fafc",
+                color: "#475569",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+              title="Close (Esc)"
+            >
+              <X size={17} />
             </button>
           </div>
         </div>
 
-        {/* Modal Scroll Body */}
-        <div style={{ padding: 24, overflowY: "auto", flex: 1 }}>
+        {/* Scrollable Body */}
+        <div
+          style={{
+            padding: "20px 22px",
+            overflowY: "auto",
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+            gap: 18,
+            background: "#fcfdff",
+          }}
+        >
           {/* CUSTOMER SECTION */}
-          <div style={{ marginBottom: 20 }}>
-            <div style={{ fontSize: 11, fontWeight: 800, color: "var(--pf-text-tertiary)", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 8 }}>
-              CUSTOMER
+          <div>
+            <div
+              style={{
+                fontSize: 11,
+                fontWeight: 800,
+                color: "#64748b",
+                letterSpacing: "0.07em",
+                textTransform: "uppercase",
+                marginBottom: 8,
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+              }}
+            >
+              <UserIcon size={12} />
+              <span>Customer</span>
             </div>
             <div
               style={{
-                padding: "14px 16px",
-                background: "#f8fafc",
+                padding: "13px 16px",
+                background: "#ffffff",
                 borderRadius: 14,
                 border: "1px solid #e2e8f0",
+                boxShadow: "0 1px 3px rgba(15, 23, 42, 0.03)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
+                gap: 12,
+                flexWrap: "wrap",
               }}
             >
-              <div>
-                <div style={{ fontSize: 15, fontWeight: 800, color: "var(--pf-text-primary)" }}>
-                  {order.customerName || "Arjun Mehta"}
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: "50%",
+                    background: "linear-gradient(135deg, #e0e7ff, #dbeafe)",
+                    color: "#3730a3",
+                    fontWeight: 800,
+                    fontSize: 15,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  {customerInitial}
                 </div>
-                <div style={{ fontSize: 13, color: "var(--pf-text-secondary)", marginTop: 2 }}>
-                  {order.customerPhone || "+91 98765 43210"}
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>
+                    {customerName}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      color: "#64748b",
+                      marginTop: 2,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 5,
+                    }}
+                  >
+                    <Phone size={11.5} color="#94a3b8" />
+                    <span>{order.customerPhone || "No phone provided"}</span>
+                  </div>
                 </div>
               </div>
 
@@ -200,8 +434,19 @@ ${items
                   href={whatsappUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="pf-btn pf-btn-secondary pf-btn-sm"
-                  style={{ color: "#16a34a", borderColor: "#bbf7d0", fontWeight: 700, gap: 6 }}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "7px 13px",
+                    borderRadius: 10,
+                    background: "#f0fdf4",
+                    border: "1px solid #bbf7d0",
+                    color: "#15803d",
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    textDecoration: "none",
+                  }}
                 >
                   <MessageSquare size={14} />
                   <span>WhatsApp</span>
@@ -211,50 +456,120 @@ ${items
           </div>
 
           {/* FILES SECTION */}
-          <div style={{ marginBottom: 20 }}>
-            <div style={{ fontSize: 11, fontWeight: 800, color: "var(--pf-text-tertiary)", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 8 }}>
-              FILES ({totalFiles})
+          <div>
+            <div
+              style={{
+                fontSize: 11,
+                fontWeight: 800,
+                color: "#64748b",
+                letterSpacing: "0.07em",
+                textTransform: "uppercase",
+                marginBottom: 8,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <span>Files ({totalFiles})</span>
+              {downloadNotice && (
+                <span style={{ fontSize: 11, fontWeight: 600, color: "#0284c7", textTransform: "none", letterSpacing: 0 }}>
+                  {downloadNotice}
+                </span>
+              )}
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {items.map((item, idx) => (
+              {displayFiles.map((file) => (
                 <div
-                  key={item.id || idx}
+                  key={file.id}
                   style={{
-                    padding: "12px 16px",
+                    padding: "12px 14px",
                     background: "#ffffff",
                     border: "1px solid #e2e8f0",
-                    borderRadius: 12,
+                    borderRadius: 13,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
+                    gap: 12,
+                    flexWrap: "wrap",
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
-                    <FileText size={18} style={{ color: "var(--pf-blue-600)", flexShrink: 0 }} />
+                  <div style={{ display: "flex", alignItems: "center", gap: 11, minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: 10,
+                        background: "#fef2f2",
+                        border: "1px solid #fecaca",
+                        color: "#dc2626",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <FileText size={17} />
+                    </div>
                     <div style={{ minWidth: 0 }}>
-                      <p style={{ fontSize: 14, fontWeight: 700, margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {item.documentName}
+                      <p
+                        style={{
+                          fontSize: 13.5,
+                          fontWeight: 700,
+                          color: "#0f172a",
+                          margin: 0,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {file.name}
                       </p>
-                      <p style={{ fontSize: 12, color: "var(--pf-text-tertiary)", margin: "2px 0 0" }}>
-                        {item.pageCount} {item.pageCount === 1 ? "page" : "pages"} • {item.copies} {item.copies === 1 ? "copy" : "copies"}
+                      <p style={{ fontSize: 12, color: "#64748b", margin: "2px 0 0" }}>
+                        {pluralize(file.pages, "page", "pages")} • {pluralize(file.copies, "copy", "copies")}
                       </p>
                     </div>
                   </div>
 
                   <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
                     <button
-                      className="pf-btn pf-btn-secondary pf-btn-sm"
-                      onClick={() => setActivePreviewDoc(item.documentName)}
-                      style={{ padding: "6px 10px", fontSize: 12, gap: 4 }}
+                      type="button"
+                      onClick={() => setActivePreview({ name: file.name, url: file.url, mime: file.mime })}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        padding: "6px 11px",
+                        borderRadius: 9,
+                        border: "1px solid #e2e8f0",
+                        background: "#ffffff",
+                        color: "#334155",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
                     >
-                      <Eye size={13} /> Preview
+                      <Eye size={13} />
+                      <span>Preview</span>
                     </button>
                     <button
-                      className="pf-btn pf-btn-ghost pf-btn-sm"
-                      onClick={() => alert(`Downloading ${item.documentName}...`)}
-                      style={{ padding: "6px 10px", fontSize: 12, gap: 4 }}
+                      type="button"
+                      onClick={() => handleDownloadFile(file)}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        padding: "6px 11px",
+                        borderRadius: 9,
+                        border: "1px solid transparent",
+                        background: "#f1f5f9",
+                        color: "#334155",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
                     >
-                      <Download size={13} /> Download
+                      <Download size={13} />
+                      <span>Download</span>
                     </button>
                   </div>
                 </div>
@@ -262,102 +577,165 @@ ${items
             </div>
           </div>
 
-          {/* PRINT SETTINGS SECTION */}
-          <div style={{ marginBottom: 20 }}>
-            <div style={{ fontSize: 11, fontWeight: 800, color: "var(--pf-text-tertiary)", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 8 }}>
-              PRINT SETTINGS
+          {/* PRINT SETTINGS (Balanced 3x2 Grid) */}
+          <div>
+            <div
+              style={{
+                fontSize: 11,
+                fontWeight: 800,
+                color: "#64748b",
+                letterSpacing: "0.07em",
+                textTransform: "uppercase",
+                marginBottom: 8,
+              }}
+            >
+              Print Settings
             </div>
             <div
               style={{
-                padding: "14px 16px",
-                background: "#f8fafc",
-                borderRadius: 14,
-                border: "1px solid #e2e8f0",
                 display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
-                gap: 12,
+                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                gap: 8,
               }}
             >
-              <div>
-                <span style={{ fontSize: 11, color: "var(--pf-text-tertiary)", display: "block" }}>Paper Size</span>
-                <span style={{ fontSize: 14, fontWeight: 700 }}>{items[0]?.paperSize || "A4"}</span>
-              </div>
-              <div>
-                <span style={{ fontSize: 11, color: "var(--pf-text-tertiary)", display: "block" }}>Color</span>
-                <span style={{ fontSize: 14, fontWeight: 700, color: items[0]?.colorMode === "COLOR" ? "var(--pf-blue-600)" : "inherit" }}>
-                  {items[0]?.colorMode === "COLOR" ? "Color" : "B&W"}
-                </span>
-              </div>
-              <div>
-                <span style={{ fontSize: 11, color: "var(--pf-text-tertiary)", display: "block" }}>Sides</span>
-                <span style={{ fontSize: 14, fontWeight: 700 }}>
-                  {items[0]?.sides === "DOUBLE" ? "Double-sided" : "Single-sided"}
-                </span>
-              </div>
-              <div>
-                <span style={{ fontSize: 11, color: "var(--pf-text-tertiary)", display: "block" }}>Orientation</span>
-                <span style={{ fontSize: 14, fontWeight: 700 }}>{items[0]?.orientation || "Portrait"}</span>
-              </div>
-              <div>
-                <span style={{ fontSize: 11, color: "var(--pf-text-tertiary)", display: "block" }}>Total Pages</span>
-                <span style={{ fontSize: 14, fontWeight: 700 }}>{totalPages} pages</span>
-              </div>
-              <div>
-                <span style={{ fontSize: 11, color: "var(--pf-text-tertiary)", display: "block" }}>Copies</span>
-                <span style={{ fontSize: 14, fontWeight: 700 }}>{items[0]?.copies || 1} copy</span>
-              </div>
+              {[
+                { icon: Maximize2, label: "Paper Size", value: PAPER_SIZE_LABELS[paperSize] || paperSize },
+                {
+                  icon: Palette,
+                  label: "Color Mode",
+                  value: COLOR_MODE_LABELS[colorMode] || colorMode,
+                  accent: colorMode === "COLOR" ? "#2563eb" : undefined,
+                },
+                { icon: BookOpen, label: "Sides", value: SIDES_LABELS[sides] || sides },
+                { icon: Layers, label: "Orientation", value: ORIENTATION_LABELS[orientation] || orientation },
+                { icon: FileText, label: "Total Pages", value: pluralize(totalPages, "page", "pages") },
+                { icon: Hash, label: "Copies", value: pluralize(copies, "copy", "copies") },
+              ].map((spec) => {
+                const SpecIcon = spec.icon;
+                return (
+                  <div
+                    key={spec.label}
+                    style={{
+                      padding: "10px 12px",
+                      background: "#ffffff",
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 12,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 5,
+                        fontSize: 11,
+                        color: "#64748b",
+                        fontWeight: 600,
+                        marginBottom: 3,
+                      }}
+                    >
+                      <SpecIcon size={11.5} color="#94a3b8" />
+                      <span>{spec.label}</span>
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 13.5,
+                        fontWeight: 800,
+                        color: spec.accent || "#0f172a",
+                      }}
+                    >
+                      {spec.value}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
+
+            {extraServices.length > 0 && (
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: "#64748b" }}>Finishing:</span>
+                {extraServices.map((srv) => (
+                  <span
+                    key={srv}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: "3px 9px",
+                      borderRadius: 999,
+                      background: "#eef2ff",
+                      color: "#4338ca",
+                      border: "1px solid #c7d2fe",
+                    }}
+                  >
+                    <Sparkles size={10} />
+                    {srv}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* PAYMENT SECTION */}
-          <div style={{ marginBottom: 20 }}>
-            <div style={{ fontSize: 11, fontWeight: 800, color: "var(--pf-text-tertiary)", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 8 }}>
-              PAYMENT & VERIFICATION
+          {/* PAYMENT & VERIFICATION SECTION */}
+          <div>
+            <div
+              style={{
+                fontSize: 11,
+                fontWeight: 800,
+                color: "#64748b",
+                letterSpacing: "0.07em",
+                textTransform: "uppercase",
+                marginBottom: 8,
+              }}
+            >
+              Payment &amp; Verification
             </div>
 
             {isCounter ? (
               <div
                 style={{
-                  padding: 16,
+                  padding: "14px 16px",
                   background: "#eff6ff",
                   border: "1.5px solid #bfdbfe",
                   borderRadius: 14,
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
+                  gap: 12,
                 }}
               >
                 <div>
-                  <div style={{ fontSize: 14, fontWeight: 800, color: "var(--pf-blue-600)", display: "flex", alignItems: "center", gap: 6 }}>
-                    <Banknote size={16} /> PAY AT COUNTER
+                  <div style={{ fontSize: 13.5, fontWeight: 800, color: "#1d4ed8", display: "flex", alignItems: "center", gap: 6 }}>
+                    <Banknote size={16} /> Pay at Counter
                   </div>
-                  <div style={{ fontSize: 12, color: "var(--pf-text-secondary)", marginTop: 2 }}>
-                    Collect at pickup before handover
+                  <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>
+                    Collect payment at pickup before handover
                   </div>
                 </div>
-                <div style={{ fontSize: 20, fontWeight: 900 }} className="pf-price-total">
+                <div style={{ fontSize: 22, fontWeight: 900, color: "#1e3a8a", fontVariantNumeric: "tabular-nums" }}>
                   {formatCurrency(order.totalAmount)}
                 </div>
               </div>
             ) : isPaid ? (
               <div
                 style={{
-                  padding: 16,
+                  padding: "14px 16px",
                   background: "#f0fdf4",
                   border: "1.5px solid #86efac",
                   borderRadius: 14,
                 }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                  <div style={{ fontSize: 14, fontWeight: 800, color: "#15803d", display: "flex", alignItems: "center", gap: 6 }}>
-                    <CheckCircle2 size={16} /> ✓ Paid via UPI
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 800, color: "#15803d", display: "flex", alignItems: "center", gap: 6 }}>
+                    <CheckCircle2 size={16} /> Paid via UPI
                   </div>
-                  <div style={{ fontSize: 20, fontWeight: 900, color: "#14532d" }}>
+                  <div style={{ fontSize: 22, fontWeight: 900, color: "#14532d", fontVariantNumeric: "tabular-nums" }}>
                     {formatCurrency(order.totalAmount)}
                   </div>
                 </div>
                 {order.upiRefNumber && (
-                  <div style={{ fontSize: 12, color: "#166534", fontFamily: "monospace", marginTop: 4 }}>
+                  <div style={{ fontSize: 12, color: "#166534", fontFamily: "monospace", marginTop: 6 }}>
                     UTR: {order.upiRefNumber}
                   </div>
                 )}
@@ -365,40 +743,70 @@ ${items
             ) : (
               <div
                 style={{
-                  padding: 16,
+                  padding: "15px 16px",
                   background: "#fffbeb",
                   border: "1.5px solid #fde68a",
                   borderRadius: 14,
                 }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-                  <div style={{ fontSize: 13, fontWeight: 800, color: "#b45309", display: "flex", alignItems: "center", gap: 6 }}>
-                    <Clock size={16} /> UPI PAYMENT PENDING VERIFICATION
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+                  <div>
+                    <div style={{ fontSize: 12.5, fontWeight: 800, color: "#b45309", display: "flex", alignItems: "center", gap: 6, letterSpacing: "0.02em" }}>
+                      <Clock size={15} /> UPI PAYMENT PENDING VERIFICATION
+                    </div>
+                    <p style={{ fontSize: 12, color: "#92400e", margin: "5px 0 0" }}>
+                      Customer submitted payment. Check your bank app or UPI history before verifying.
+                    </p>
                   </div>
-                  <div style={{ fontSize: 20, fontWeight: 900, color: "#78350f" }}>
+                  <div style={{ fontSize: 22, fontWeight: 900, color: "#78350f", fontVariantNumeric: "tabular-nums", flexShrink: 0 }}>
                     {formatCurrency(order.totalAmount)}
                   </div>
                 </div>
-                <p style={{ fontSize: 12, color: "#92400e", margin: "0 0 10px" }}>
-                  Customer submitted payment. Check your bank app or UPI transaction history.
-                </p>
+
                 {order.upiRefNumber && (
-                  <div style={{ fontSize: 12, color: "#78350f", background: "#fef3c7", padding: "4px 8px", borderRadius: 6, display: "inline-block", fontFamily: "monospace", marginBottom: 12 }}>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: "#78350f",
+                      background: "#fef3c7",
+                      border: "1px solid #fcd34d",
+                      padding: "4px 10px",
+                      borderRadius: 8,
+                      display: "inline-block",
+                      fontFamily: "monospace",
+                      marginTop: 10,
+                    }}
+                  >
                     Customer UTR: <strong>{order.upiRefNumber}</strong>
                   </div>
                 )}
+
                 {!isReadOnly && (
-                  <div>
+                  <div style={{ marginTop: 12 }}>
                     <button
+                      type="button"
                       onClick={() => {
                         updatePaymentStatus(order.id, "PAID", {
                           verifiedBy: "Shop Owner",
                         });
                       }}
-                      className="pf-btn pf-btn-success pf-btn-sm"
-                      style={{ fontWeight: 800 }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        padding: "8px 14px",
+                        borderRadius: 10,
+                        border: "none",
+                        background: "linear-gradient(135deg, #16a34a, #059669)",
+                        color: "#ffffff",
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        boxShadow: "0 4px 12px rgba(22, 163, 74, 0.25)",
+                      }}
                     >
-                      <CheckCircle2 size={15} /> Verify & Mark Paid ({formatCurrency(order.totalAmount)})
+                      <CheckCircle2 size={15} />
+                      <span>Verify &amp; Mark Paid ({formatCurrency(order.totalAmount)})</span>
                     </button>
                   </div>
                 )}
@@ -408,100 +816,192 @@ ${items
 
           {/* CUSTOMER NOTE */}
           {order.customerNotes && (
-            <div style={{ marginBottom: 20 }}>
-              <div style={{ fontSize: 11, fontWeight: 800, color: "var(--pf-text-tertiary)", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 6 }}>
-                CUSTOMER NOTE
+            <div>
+              <div
+                style={{
+                  fontSize: 11,
+                  fontWeight: 800,
+                  color: "#64748b",
+                  letterSpacing: "0.07em",
+                  textTransform: "uppercase",
+                  marginBottom: 6,
+                }}
+              >
+                Customer Note
               </div>
-              <div style={{ padding: "12px 14px", background: "#f1f5f9", borderRadius: 10, fontSize: 13, color: "#334155", fontStyle: "italic" }}>
+              <div
+                style={{
+                  padding: "11px 14px",
+                  background: "#f1f5f9",
+                  borderRadius: 10,
+                  fontSize: 13,
+                  color: "#334155",
+                  fontStyle: "italic",
+                }}
+              >
                 &ldquo;{order.customerNotes}&rdquo;
               </div>
             </div>
           )}
 
-          {/* PICKUP CODE BANNER (If Ready) */}
+          {/* PICKUP CODE BANNER */}
           {isReady && (
-            <div style={{ padding: 16, background: "#ecfdf5", border: "2px solid #34d399", borderRadius: 14, textAlign: "center", marginBottom: 16 }}>
+            <div
+              style={{
+                padding: 16,
+                background: "#ecfdf5",
+                border: "1.5px solid #34d399",
+                borderRadius: 14,
+                textAlign: "center",
+              }}
+            >
               <div style={{ fontSize: 11, fontWeight: 800, color: "#065f46", textTransform: "uppercase", letterSpacing: "0.08em" }}>
-                PICKUP CODE
+                Pickup Code
               </div>
-              <div style={{ fontSize: 36, fontWeight: 900, fontFamily: "monospace", letterSpacing: "0.1em", color: "#0f172a" }}>
+              <div style={{ fontSize: 34, fontWeight: 900, fontFamily: "monospace", letterSpacing: "0.12em", color: "#0f172a" }}>
                 {order.pickupCode || "----"}
               </div>
             </div>
           )}
         </div>
 
-        {/* Footer Actions (Matching Screens 18, 21, 22) */}
+        {/* Sticky Footer Actions */}
         <div
           style={{
-            padding: "16px 24px",
-            borderTop: "1px solid var(--pf-border-subtle)",
+            padding: "14px 22px",
+            borderTop: "1px solid #e2e8f0",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
             gap: 12,
             background: "#ffffff",
+            flexShrink: 0,
           }}
         >
-          <button onClick={onClose} className="pf-btn pf-btn-secondary">
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              padding: "9px 16px",
+              borderRadius: 10,
+              border: "1px solid #e2e8f0",
+              background: "#ffffff",
+              color: "#475569",
+              fontSize: 13,
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
             Close
           </button>
 
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            {/* If New Order: Accept or Reject */}
             {isNew && !isReadOnly && (
               <>
                 <button
+                  type="button"
                   onClick={() => {
                     onUpdateStatus(order.id, "REJECTED");
                     onClose();
                   }}
-                  className="pf-btn pf-btn-ghost"
-                  style={{ color: "#dc2626", fontWeight: 700 }}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "9px 14px",
+                    borderRadius: 10,
+                    border: "1px solid #fecaca",
+                    background: "#fef2f2",
+                    color: "#dc2626",
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
                 >
-                  Reject Order
+                  <XCircle size={15} />
+                  <span>Reject Order</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     onUpdateStatus(order.id, "ACCEPTED");
                     onClose();
                   }}
-                  className="pf-btn pf-btn-primary"
-                  style={{ fontWeight: 800 }}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "9px 18px",
+                    borderRadius: 10,
+                    border: "none",
+                    background: "var(--pf-accent-gradient, linear-gradient(135deg, #2563eb, #4f46e5))",
+                    color: "#ffffff",
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    boxShadow: "0 4px 14px var(--pf-accent-shadow, rgba(37, 99, 235, 0.28))",
+                  }}
                 >
-                  <Check size={16} /> Accept Order
+                  <Check size={16} />
+                  <span>Accept Order</span>
                 </button>
               </>
             )}
 
-            {/* If Accepted: Print Button -> Shows Print Modal */}
             {isAccepted && !isReadOnly && (
               <button
+                type="button"
                 onClick={() => setShowPrintConfirm(true)}
-                className="pf-btn pf-btn-primary"
-                style={{ fontWeight: 800 }}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "9px 18px",
+                  borderRadius: 10,
+                  border: "none",
+                  background: "var(--pf-accent-gradient, linear-gradient(135deg, #2563eb, #4f46e5))",
+                  color: "#ffffff",
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  boxShadow: "0 4px 14px var(--pf-accent-shadow, rgba(37, 99, 235, 0.28))",
+                }}
               >
-                <Printer size={16} /> PRINT
+                <Printer size={16} />
+                <span>Print Order</span>
               </button>
             )}
 
-            {/* If Printing: Mark Ready Button */}
             {isPrinting && !isReadOnly && (
               <button
+                type="button"
                 onClick={() => {
                   onUpdateStatus(order.id, "READY");
                   onClose();
                 }}
-                className="pf-btn pf-btn-success"
-                style={{ fontWeight: 800 }}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "9px 18px",
+                  borderRadius: 10,
+                  border: "none",
+                  background: "linear-gradient(135deg, #16a34a, #059669)",
+                  color: "#ffffff",
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  boxShadow: "0 4px 14px rgba(22, 163, 74, 0.28)",
+                }}
               >
-                <CheckCircle2 size={16} /> Mark as Ready
+                <CheckCircle2 size={16} />
+                <span>Mark as Ready</span>
               </button>
             )}
 
-            {/* If Ready: Handover / Collect Button */}
             {isReady && !isReadOnly && (
               <button
+                type="button"
                 onClick={() => {
                   if (isCounter) {
                     updatePaymentStatus(order.id, "PAID_AT_COUNTER");
@@ -509,127 +1009,256 @@ ${items
                   onUpdateStatus(order.id, "COLLECTED");
                   onClose();
                 }}
-                className="pf-btn pf-btn-success"
-                style={{ fontWeight: 800 }}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "9px 18px",
+                  borderRadius: 10,
+                  border: "none",
+                  background: "linear-gradient(135deg, #16a34a, #059669)",
+                  color: "#ffffff",
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  boxShadow: "0 4px 14px rgba(22, 163, 74, 0.28)",
+                }}
               >
-                {isCounter ? "Mark Paid & Collected" : "Mark as Collected"}
+                <CheckCircle2 size={16} />
+                <span>{isCounter ? "Mark Paid & Collected" : "Mark as Collected"}</span>
               </button>
             )}
           </div>
         </div>
+      </div>
 
-        {/* Screen 21 — Print Confirmation Modal */}
-        {showPrintConfirm && (
+      {/* Print Confirmation Modal */}
+      {showPrintConfirm && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100010,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: "rgba(15, 23, 42, 0.68)",
+            backdropFilter: "blur(4px)",
+            padding: 16,
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowPrintConfirm(false);
+          }}
+        >
           <div
+            className="pf-animate-in"
             style={{
-              position: "fixed",
-              inset: 0,
-              zIndex: 110,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: "rgba(15, 23, 42, 0.7)",
-              backdropFilter: "blur(4px)",
-              padding: 16,
+              width: "100%",
+              maxWidth: 440,
+              background: "#ffffff",
+              borderRadius: 18,
+              padding: 24,
+              border: "1px solid #e2e8f0",
+              boxShadow: "0 24px 50px rgba(15, 23, 42, 0.32)",
             }}
-            onClick={() => setShowPrintConfirm(false)}
+            onClick={(e) => e.stopPropagation()}
           >
-            <div
-              className="pf-animate-in"
-              style={{
-                width: "100%",
-                maxWidth: 440,
-                background: "white",
-                borderRadius: 18,
-                padding: 24,
-                boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.1)",
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <h3 style={{ fontSize: 18, fontWeight: 800, margin: "0 0 10px" }}>
-                Print Order #{order.orderNumber}?
-              </h3>
-              <p style={{ fontSize: 14, color: "var(--pf-text-secondary)", margin: "0 0 16px" }}>
-                {totalFiles} files • {totalPages} pages • {items[0]?.paperSize || "A4"} • {items[0]?.colorMode === "COLOR" ? "Color" : "B&W"} • {items[0]?.sides === "DOUBLE" ? "Double-sided" : "Single-sided"} • {items[0]?.copies || 1} copy
-              </p>
+            <h3 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: "0 0 8px" }}>
+              Print Order #{order.orderNumber}?
+            </h3>
+            <p style={{ fontSize: 13.5, color: "#64748b", margin: "0 0 18px", lineHeight: 1.5 }}>
+              {pluralize(totalFiles, "file", "files")} • {pluralize(totalPages, "page", "pages")} •{" "}
+              {PAPER_SIZE_LABELS[paperSize]} • {COLOR_MODE_LABELS[colorMode]} • {SIDES_LABELS[sides]} •{" "}
+              {pluralize(copies, "copy", "copies")}
+            </p>
 
-              <div style={{ marginBottom: 20 }}>
-                <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "var(--pf-text-tertiary)", textTransform: "uppercase", marginBottom: 6 }}>
-                  Target Printer
-                </label>
-                <select
-                  className="pf-input"
-                  value={selectedPrinter}
-                  onChange={(e) => setSelectedPrinter(e.target.value)}
-                  style={{ fontWeight: 600 }}
-                >
-                  <option value="HP LaserJet 4050">HP LaserJet 4050 (Laser • B&W • Fast)</option>
-                  <option value="Canon imageRUNNER 2625">Canon imageRUNNER 2625 (Multi-Function)</option>
-                  <option value="Epson EcoTank L805">Epson EcoTank L805 (High Res Color)</option>
-                </select>
-              </div>
-
-              <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
-                <button
-                  className="pf-btn pf-btn-secondary"
-                  onClick={() => setShowPrintConfirm(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  className="pf-btn pf-btn-primary"
-                  onClick={handlePrintConfirm}
-                  style={{ fontWeight: 800 }}
-                >
-                  <Printer size={16} /> Print {totalPages} Pages
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* File Preview Simulation Modal */}
-        {activePreviewDoc && (
-          <div
-            style={{
-              position: "fixed",
-              inset: 0,
-              zIndex: 120,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: "rgba(15, 23, 42, 0.7)",
-              padding: 16,
-            }}
-            onClick={() => setActivePreviewDoc(null)}
-          >
-            <div
-              className="pf-glass pf-animate-in"
-              style={{
-                width: "100%",
-                maxWidth: 480,
-                background: "white",
-                borderRadius: 18,
-                padding: 24,
-                textAlign: "center",
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <FileText size={48} style={{ color: "var(--pf-blue-500)", margin: "0 auto 12px" }} />
-              <h3 style={{ fontSize: 18, fontWeight: 800, margin: "0 0 6px" }}>{activePreviewDoc}</h3>
-              <p style={{ fontSize: 13, color: "var(--pf-text-secondary)", margin: "0 0 16px" }}>
-                Rendered preview for print job verification.
-              </p>
-              <button
-                className="pf-btn pf-btn-secondary pf-btn-full"
-                onClick={() => setActivePreviewDoc(null)}
+            <div style={{ marginBottom: 20 }}>
+              <label
+                style={{
+                  display: "block",
+                  fontSize: 11,
+                  fontWeight: 800,
+                  color: "#64748b",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.06em",
+                  marginBottom: 6,
+                }}
               >
-                Close Preview
+                Target Printer
+              </label>
+              <select
+                className="pf-input"
+                value={selectedPrinter}
+                onChange={(e) => setSelectedPrinter(e.target.value)}
+                style={{ fontWeight: 600 }}
+              >
+                <option value="HP LaserJet 4050">HP LaserJet 4050 (Laser • B&amp;W • Fast)</option>
+                <option value="Canon imageRUNNER 2625">Canon imageRUNNER 2625 (Multi-Function)</option>
+                <option value="Epson EcoTank L805">Epson EcoTank L805 (High Res Color)</option>
+              </select>
+            </div>
+
+            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => setShowPrintConfirm(false)}
+                style={{
+                  padding: "9px 16px",
+                  borderRadius: 10,
+                  border: "1px solid #e2e8f0",
+                  background: "#ffffff",
+                  color: "#475569",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handlePrintConfirm}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "9px 16px",
+                  borderRadius: 10,
+                  border: "none",
+                  background: "var(--pf-accent-gradient, linear-gradient(135deg, #2563eb, #4f46e5))",
+                  color: "#ffffff",
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                <Printer size={15} />
+                <span>Print {pluralize(totalPages, "Page", "Pages")}</span>
               </button>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
+
+      {/* File Preview Modal */}
+      {activePreview && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100020,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: "rgba(15, 23, 42, 0.72)",
+            backdropFilter: "blur(4px)",
+            padding: 16,
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            setActivePreview(null);
+          }}
+        >
+          <div
+            className="pf-animate-in"
+            style={{
+              width: "100%",
+              maxWidth: 520,
+              background: "#ffffff",
+              borderRadius: 18,
+              padding: 22,
+              border: "1px solid #e2e8f0",
+              boxShadow: "0 24px 50px rgba(15, 23, 42, 0.35)",
+              textAlign: "center",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+              <span style={{ fontSize: 14, fontWeight: 800, color: "#0f172a", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {activePreview.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => setActivePreview(null)}
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 8,
+                  border: "1px solid #e2e8f0",
+                  background: "#f8fafc",
+                  color: "#475569",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {activePreview.url && /\.(png|jpe?g|webp|gif)$/i.test(activePreview.name) ? (
+              <div
+                style={{
+                  background: "#f8fafc",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: 12,
+                  padding: 12,
+                  marginBottom: 16,
+                  maxHeight: 340,
+                  overflow: "hidden",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={activePreview.url}
+                  alt={activePreview.name}
+                  style={{ maxWidth: "100%", maxHeight: 310, objectFit: "contain", borderRadius: 8 }}
+                />
+              </div>
+            ) : (
+              <div
+                style={{
+                  padding: "28px 18px",
+                  background: "#f8fafc",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: 12,
+                  marginBottom: 16,
+                }}
+              >
+                <FileText size={42} color="#2563eb" style={{ margin: "0 auto 10px" }} />
+                <div style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>
+                  Ready for {PAPER_SIZE_LABELS[paperSize]} • {COLOR_MODE_LABELS[colorMode]} • {SIDES_LABELS[sides]}
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setActivePreview(null)}
+              style={{
+                width: "100%",
+                padding: "9px 16px",
+                borderRadius: 10,
+                border: "1px solid #e2e8f0",
+                background: "#f8fafc",
+                color: "#0f172a",
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Close Preview
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
+
+  return createPortal(modalContent, document.body);
 }

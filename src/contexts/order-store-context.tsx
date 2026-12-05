@@ -17,6 +17,7 @@ import type {
   ServiceType,
   OrderItemService,
   DocumentRetentionPolicy,
+  UserRole,
 } from "@/lib/types";
 import { ORDER_STATUS_TRANSITIONS, ORDER_STATUS_LABELS } from "@/lib/types";
 import {
@@ -51,7 +52,11 @@ interface OrderStoreContextType {
   getOrderItems: (orderId: string) => OrderItem[];
   getCustomerOrders: (customerId: string) => PrintOrder[];
   getCenterOrders: (centerId: string) => PrintOrder[];
-  createOrder: (order: Omit<PrintOrder, "id" | "orderNumber"> & { orderNumber?: string }, items: Omit<OrderItem, "id" | "orderId">[]) => PrintOrder;
+  createOrder: (
+    order: Omit<PrintOrder, "id" | "orderNumber"> & { orderNumber?: string },
+    items: Omit<OrderItem, "id" | "orderId">[],
+    options?: { skipServerCreate?: boolean; serverOrderId?: string; trackingToken?: string }
+  ) => PrintOrder;
   updateOrderStatus: (orderId: string, newStatus: OrderStatus) => boolean;
   updatePaymentStatus: (
     orderId: string,
@@ -78,9 +83,11 @@ interface OrderStoreContextType {
 
   // Notifications
   notifications: Notification[];
-  getUnreadCount: (userId: string) => number;
-  getUserNotifications: (userId: string) => Notification[];
+  getUnreadCount: (userId: string, role?: UserRole) => number;
+  getUserNotifications: (userId: string, role?: UserRole) => Notification[];
   markNotificationRead: (notificationId: string) => void;
+  markAllNotificationsRead: (userId: string, role?: UserRole) => void;
+  clearNotifications: (userId: string, role?: UserRole) => void;
 
   // Upload state
   uploadFiles: UploadFile[];
@@ -313,9 +320,13 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
   );
 
   const createOrder = useCallback(
-    (orderData: Omit<PrintOrder, "id" | "orderNumber"> & { orderNumber?: string }, items: Omit<OrderItem, "id" | "orderId">[]) => {
+    (
+      orderData: Omit<PrintOrder, "id" | "orderNumber"> & { orderNumber?: string },
+      items: Omit<OrderItem, "id" | "orderId">[],
+      options?: { skipServerCreate?: boolean; serverOrderId?: string; trackingToken?: string }
+    ) => {
       const orderNumber = orderData.orderNumber || generateOrderNumber();
-      const trackingToken = generateTrackingToken();
+      const trackingToken = options?.trackingToken || generateTrackingToken();
       const trackingTokenHash = hashTrackingToken(trackingToken);
 
       // Independent pricing verification: recompute totals from items & specs
@@ -348,15 +359,22 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         return existingRecent;
       }
 
-      // Strict payment status: UPI is always PENDING until shop owner verifies
+      // Strict payment status: UPI is PENDING unless verified by an authoritative payment gateway
+      const isGatewayVerified = Boolean(
+        orderData.paymentStatus === "PAID" &&
+          orderData.payment?.autoVerified &&
+          orderData.payment?.gatewayPaymentId
+      );
       const initialPaymentStatus: PaymentStatus =
         orderData.paymentMethod === "COUNTER" || orderData.paymentStatus === "PAY_AT_COUNTER"
           ? "PAY_AT_COUNTER"
+          : isGatewayVerified
+          ? "PAID"
           : "PENDING";
 
       const newOrder: PrintOrder = {
         ...orderData,
-        id: `order_${Date.now()}`,
+        id: options?.serverOrderId || `order_${Date.now()}`,
         orderId: orderNumber,
         orderNumber,
         shopId: orderData.shopId || orderData.printCenterId || "center_001",
@@ -400,48 +418,62 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         localStorage.setItem("printflow_order_items", JSON.stringify([...newItems, ...existingItems]));
       } catch {}
 
-      // Persist to Cloud Firestore via authoritative server API route
-      fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          shopId: newOrder.printCenterId,
-          customerId: newOrder.customerId,
-          customerName: newOrder.customerName,
-          customerPhone: newOrder.customerPhone,
-          customerNotes: newOrder.customerNotes,
-          paymentMethod: newOrder.paymentMethod,
-          files: newOrder.files || [],
-          printSettings: newOrder.printSettings || {
-            paperSize: items[0]?.paperSize || "A4",
-            colorMode: items[0]?.colorMode || "BW",
-            sides: items[0]?.sides || "SINGLE",
-            copies: items[0]?.copies || 1,
-          },
-          services: items[0]?.services || [],
-          deliveryFee: newOrder.deliveryFee || 0,
-        }),
-      })
-        .then(async (res) => {
-          if (res.ok) {
-            const data = await res.json();
-            if (data.trackingToken && typeof window !== "undefined") {
-              try {
-                const tokenMap = JSON.parse(localStorage.getItem("printflow_tracking_tokens") || "{}");
-                tokenMap[data.order.orderNumber] = data.trackingToken;
-                tokenMap[data.order.id] = data.trackingToken;
-                localStorage.setItem("printflow_tracking_tokens", JSON.stringify(tokenMap));
-              } catch {}
-            }
-          } else {
-            // Fallback to client DB service in dev mode
-            saveOrderToDB(newOrder, newItems).catch(() => {});
-          }
+      // Persist to Cloud Firestore via authoritative server API route (unless already created by gateway session)
+      if (!options?.skipServerCreate) {
+        fetch("/api/orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            shopId: newOrder.printCenterId,
+            orderNumber: newOrder.orderNumber,
+            customerId: newOrder.customerId,
+            customerName: newOrder.customerName,
+            customerPhone: newOrder.customerPhone,
+            customerNotes: newOrder.customerNotes,
+            paymentMethod: newOrder.paymentMethod,
+            files: newOrder.files || [],
+            printSettings: newOrder.printSettings || {
+              paperSize: items[0]?.paperSize || "A4",
+              colorMode: items[0]?.colorMode || "BW",
+              sides: items[0]?.sides || "SINGLE",
+              copies: items[0]?.copies || 1,
+            },
+            services: items[0]?.services || [],
+            deliveryFee: newOrder.deliveryFee || 0,
+          }),
         })
-        .catch((err) => {
-          console.warn("Server order creation network error, saving via local DB sync:", err);
-          saveOrderToDB(newOrder, newItems).catch(() => {});
-        });
+          .then(async (res) => {
+            if (res.ok) {
+              const data = await res.json();
+              if (data.trackingToken && typeof window !== "undefined") {
+                try {
+                  const tokenMap = JSON.parse(localStorage.getItem("printflow_tracking_tokens") || "{}");
+                  tokenMap[data.order.orderNumber] = data.trackingToken;
+                  tokenMap[data.order.id] = data.trackingToken;
+                  localStorage.setItem("printflow_tracking_tokens", JSON.stringify(tokenMap));
+                } catch {}
+              }
+              if (newOrder.upiRefNumber && data?.order?.id && data?.trackingToken) {
+                fetch(`/api/orders/${data.order.id}/payment-evidence`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    trackingToken: data.trackingToken,
+                    upiRefNumber: newOrder.upiRefNumber,
+                    upiApp: newOrder.upiApp,
+                  }),
+                }).catch(() => {});
+              }
+            } else {
+              // Fallback to client DB service in dev mode
+              saveOrderToDB(newOrder, newItems).catch(() => {});
+            }
+          })
+          .catch((err) => {
+            console.warn("Server order creation network error, saving via local DB sync:", err);
+            saveOrderToDB(newOrder, newItems).catch(() => {});
+          });
+      }
 
       // Create notification for customer
       const notif: Notification = {
@@ -449,8 +481,10 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         userId: orderData.customerId,
         orderId: newOrder.id,
         type: "ORDER_RECEIVED",
-        title: "Order Submitted",
-        message: `Your order #${newOrder.orderNumber} has been submitted. Waiting for shop confirmation.`,
+        title: isGatewayVerified ? "Payment Verified & Queued" : "Order Submitted",
+        message: isGatewayVerified
+          ? `Your order #${newOrder.orderNumber} payment is verified and sent straight to the print queue.`
+          : `Your order #${newOrder.orderNumber} has been submitted. Waiting for shop confirmation.`,
         read: false,
         createdAt: new Date().toISOString(),
       };
@@ -461,8 +495,12 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         userId: "all",
         orderId: newOrder.id,
         type: "ORDER_RECEIVED",
-        title: `New Order #${newOrder.orderNumber}`,
-        message: `${newOrder.customerName || "Customer"} placed order for ${formatCurrency(newOrder.totalAmount)}. Payment verification pending.`,
+        title: isGatewayVerified
+          ? `Paid & Queued Order #${newOrder.orderNumber}`
+          : `New Order #${newOrder.orderNumber}`,
+        message: isGatewayVerified
+          ? `${newOrder.customerName || "Customer"} paid ${formatCurrency(newOrder.totalAmount)} via ${newOrder.payment?.gateway || "Gateway"} (Auto-verified).`
+          : `${newOrder.customerName || "Customer"} placed order for ${formatCurrency(newOrder.totalAmount)}. Payment verification pending.`,
         read: false,
         createdAt: new Date().toISOString(),
       };
@@ -568,9 +606,9 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         );
       }
 
-      // Create notification for customer
+      // Update customer notification in place for this order so steps don't spam duplicates
       const notif: Notification = {
-        id: `notif_${Date.now()}`,
+        id: `notif_${orderId}_${newStatus}`,
         userId: order.customerId,
         orderId,
         type: newStatus === "READY"
@@ -585,11 +623,14 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
           ? "PRINTING_STARTED"
           : "ORDER_RECEIVED",
         title: ORDER_STATUS_LABELS[newStatus] || "Order Updated",
-        message: `Your order #${order.orderNumber} is now ${ORDER_STATUS_LABELS[newStatus]?.toLowerCase() || "updated"}.${updates.pickupCode ? ` Pickup Code: ${updates.pickupCode}` : ""}`,
+        message: `Order #${order.orderNumber} is now ${ORDER_STATUS_LABELS[newStatus]?.toLowerCase() || "updated"}.${updates.pickupCode ? ` Pickup PIN: ${updates.pickupCode}` : ""}`,
         read: false,
         createdAt: now,
       };
-      setNotifications((prev) => [notif, ...prev]);
+      setNotifications((prev) => [
+        notif,
+        ...prev.filter((n) => !(n.orderId === orderId && n.userId === order.customerId)),
+      ]);
 
       return true;
     },
@@ -730,7 +771,7 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
     let freedBytes = 0;
 
     const updatedOrders = orders.map((o) => {
-      if ((o.status === "COMPLETED" || o.status === "CANCELLED") && !o.documentPurged) {
+      if (["COLLECTED", "COMPLETED", "CANCELLED", "REJECTED"].includes(o.status) && !o.documentPurged) {
         purgedCount += 1;
         const items = orderItems.filter((i) => i.orderId === o.id);
         const orderBytes = items.reduce(
@@ -853,17 +894,32 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
   }, [orders, orderItems]);
 
   // ── Notifications ──
-  const getUnreadCount = useCallback(
-    (userId: string) => notifications.filter((n) => n.userId === userId && !n.read).length,
-    [notifications]
+  const matchesNotificationAudience = useCallback(
+    (n: Notification, userId: string, role?: UserRole) => {
+      if (n.userId === userId) return true;
+      if ((role === "PRINT_CENTER_OWNER" || role === "ADMIN") && n.userId === "all") return true;
+      return false;
+    },
+    []
   );
 
   const getUserNotifications = useCallback(
-    (userId: string) =>
+    (userId: string, role?: UserRole) =>
       notifications
-        .filter((n) => n.userId === userId)
+        .filter((n) => matchesNotificationAudience(n, userId, role))
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-    [notifications]
+    [notifications, matchesNotificationAudience]
+  );
+
+  const getUnreadCount = useCallback(
+    (userId: string, role?: UserRole) => {
+      const relevant = notifications.filter(
+        (n) => matchesNotificationAudience(n, userId, role) && !n.read
+      );
+      const uniqueKeys = new Set(relevant.map((n) => n.orderId || n.id));
+      return uniqueKeys.size;
+    },
+    [notifications, matchesNotificationAudience]
   );
 
   const markNotificationRead = useCallback((notificationId: string) => {
@@ -871,6 +927,26 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
       prev.map((n) => (n.id === notificationId ? { ...n, read: true } : n))
     );
   }, []);
+
+  const markAllNotificationsRead = useCallback(
+    (userId: string, role?: UserRole) => {
+      setNotifications((prev) =>
+        prev.map((n) =>
+          matchesNotificationAudience(n, userId, role) ? { ...n, read: true } : n
+        )
+      );
+    },
+    [matchesNotificationAudience]
+  );
+
+  const clearNotifications = useCallback(
+    (userId: string, role?: UserRole) => {
+      setNotifications((prev) =>
+        prev.filter((n) => !matchesNotificationAudience(n, userId, role))
+      );
+    },
+    [matchesNotificationAudience]
+  );
 
   // ── Upload Files ──
   const addUploadFile = useCallback((file: File) => {
@@ -958,6 +1034,8 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         getUnreadCount,
         getUserNotifications,
         markNotificationRead,
+        markAllNotificationsRead,
+        clearNotifications,
         uploadFiles,
         addUploadFile,
         removeUploadFile,

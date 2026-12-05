@@ -49,6 +49,17 @@ export interface User {
   updatedAt: string;
 }
 
+// ── Payment Gateway Integration (Optional Auto-Verification) ──
+export type PaymentGatewayProvider = "NONE" | "RAZORPAY" | "CASHFREE" | "PHONEPE";
+
+export interface PaymentGatewaySettings {
+  provider: PaymentGatewayProvider;
+  enabled: boolean;
+  autoAcceptPaidOrders: boolean;
+  testMode?: boolean;
+  keyId?: string;
+}
+
 // ── Print Center ──
 export interface PrintCenter {
   id: string;
@@ -58,6 +69,7 @@ export interface PrintCenter {
   address: string;
   phone: string;
   upiId?: string;
+  paymentGateway?: PaymentGatewaySettings;
   status: "ACTIVE" | "INACTIVE" | "SUSPENDED";
   // Subscription & Trial Tracking
   subscriptionStatus?: SubscriptionStatus;
@@ -209,6 +221,10 @@ export interface OrderPaymentDetails {
   status: PaymentStatus;
   utr?: string;
   upiApp?: string;
+  gateway?: PaymentGatewayProvider;
+  gatewayOrderId?: string;
+  gatewayPaymentId?: string;
+  autoVerified?: boolean;
   verifiedAt?: string;
   verifiedBy?: string;
 }

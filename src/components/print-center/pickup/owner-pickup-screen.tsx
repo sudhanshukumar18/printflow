@@ -45,7 +45,8 @@ export function OwnerPickupScreen() {
         o.orderNumber.toUpperCase() === `PF${clean}` ||
         o.id === clean ||
         (o.pickupCode && o.pickupCode === clean) ||
-        (o.customerPhone && o.customerPhone.includes(clean))
+        (o.customerPhone && o.customerPhone.includes(clean)) ||
+        (o.customerName && o.customerName.toUpperCase().includes(clean))
     );
 
     setSelectedOrder(found || null);
@@ -228,7 +229,7 @@ export function OwnerPickupScreen() {
                     {formatCurrency(selectedOrder.totalAmount)}
                   </div>
                   <div style={{ fontSize: 12, color: "var(--pf-text-secondary)", marginTop: 2 }}>
-                    {items.reduce((s, i) => s + (i.pageCount || 1), 0)} pages total
+                    {selectedOrder.totalPages || items.reduce((s, i) => s + (i.pageCount || 1), 0) || 1} pages total
                   </div>
                 </div>
               </div>

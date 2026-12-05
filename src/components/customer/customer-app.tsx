@@ -71,7 +71,7 @@ export function CustomerApp() {
     resolveShop();
   }, []);
 
-  const unreadCount = user ? getUnreadCount(user.id) : 0;
+  const unreadCount = user ? getUnreadCount(user.id, user.role) : 0;
 
   const renderContent = () => {
     switch (activeTab) {
@@ -153,7 +153,10 @@ export function CustomerApp() {
 
       {/* Notifications Panel */}
       {showNotifications && (
-        <NotificationsPanel onClose={() => setShowNotifications(false)} />
+        <NotificationsPanel
+          onClose={() => setShowNotifications(false)}
+          onSelectOrder={() => setActiveTab("orders")}
+        />
       )}
 
       {/* Content */}

@@ -127,7 +127,7 @@ export function CustomerOrders() {
 
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div style={{ display: "flex", gap: 6 }}>
-                  {order.status === "COMPLETED" && (
+                  {(order.status === "COMPLETED" || order.status === "COLLECTED") && (
                     <button
                       className="pf-btn pf-btn-secondary pf-btn-sm"
                       onClick={(e) => { e.stopPropagation(); }}

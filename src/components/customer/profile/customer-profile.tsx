@@ -15,34 +15,39 @@ export function CustomerProfile() {
   const { getCustomerOrders } = useOrderStore();
 
   const customerOrders = user ? getCustomerOrders(user.id) : [];
-  const completedOrders = customerOrders.filter((o) => o.status === "COMPLETED");
+  const completedOrders = customerOrders.filter((o) =>
+    ["COLLECTED", "COMPLETED"].includes(o.status)
+  );
   const activeOrders = customerOrders.filter(
-    (o) => !["COMPLETED", "CANCELLED"].includes(o.status)
+    (o) => !["COLLECTED", "COMPLETED", "CANCELLED", "REJECTED"].includes(o.status)
   );
   const totalSpent = customerOrders
-    .filter((o) => o.paymentStatus === "PAID")
+    .filter((o) => o.paymentStatus === "PAID" || o.paymentStatus === "PAID_AT_COUNTER")
     .reduce((sum, o) => sum + o.totalAmount, 0);
 
   // Customer contact state (Name & Phone only)
-  const [customerName, setCustomerName] = useState(user?.fullName || "Guest Customer");
-  const [customerPhone, setCustomerPhone] = useState(user?.phone || "");
+  const [customerName, setCustomerName] = useState(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("printflow_customer_contact");
+        const parsed = saved ? JSON.parse(saved) : null;
+        if (parsed?.name) return parsed.name as string;
+      } catch {}
+    }
+    return user?.fullName || "Guest Customer";
+  });
+  const [customerPhone, setCustomerPhone] = useState(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("printflow_customer_contact");
+        const parsed = saved ? JSON.parse(saved) : null;
+        if (parsed?.phone) return parsed.phone as string;
+      } catch {}
+    }
+    return user?.phone || "";
+  });
   const [isEditing, setIsEditing] = useState(false);
   const [savedContactMsg, setSavedContactMsg] = useState(false);
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("printflow_customer_contact");
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          if (parsed.name) setCustomerName(parsed.name);
-          if (parsed.phone) setCustomerPhone(parsed.phone);
-        } catch {
-          // ignore
-        }
-      }
-    }
-  }, []);
 
   const [notificationToggle, setNotificationToggle] = useState(true);
   const [whatsappAlerts, setWhatsappAlerts] = useState(true);

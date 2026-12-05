@@ -263,9 +263,11 @@ export function getPlatformMetrics(orders: PrintOrder[] = []) {
   const suspendedShops = shops.filter((s) => s.status === "SUSPENDED").length;
 
   const totalRevenue = orders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
-  const completedOrders = orders.filter((o) => o.status === "COMPLETED").length;
+  const completedOrders = orders.filter((o) =>
+    ["COLLECTED", "COMPLETED"].includes(o.status)
+  ).length;
   const activeOrders = orders.filter((o) =>
-    ["ORDER_RECEIVED", "ACCEPTED", "PRINTING", "QUALITY_CHECK"].includes(o.status)
+    ["SUBMITTED", "ORDER_RECEIVED", "PAYMENT_PENDING", "ACCEPTED", "PRINTING", "QUALITY_CHECK", "READY"].includes(o.status)
   ).length;
 
   const ownersCount = users.filter((u) => u.role === "PRINT_CENTER_OWNER").length;

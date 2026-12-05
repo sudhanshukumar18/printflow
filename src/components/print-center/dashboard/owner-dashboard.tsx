@@ -170,7 +170,9 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
   };
 
   // Live order counts
-  const newOrders = orders.filter((o) => o.status === "ORDER_RECEIVED" || o.status === "SUBMITTED");
+  const newOrders = orders.filter((o) =>
+    ["ORDER_RECEIVED", "SUBMITTED", "PAYMENT_PENDING"].includes(o.status)
+  );
   const printingOrders = orders.filter((o) => o.status === "PRINTING");
   const readyOrders = orders.filter((o) => o.status === "READY");
   const activeQueueCount = orders.filter((o) =>
@@ -474,9 +476,25 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16 }}>
             {urgentOrders.map((order) => {
               const items = getOrderItems(order.id);
-              const isNew = order.status === "ORDER_RECEIVED" || order.status === "SUBMITTED";
-              const totalPages = order.totalPages || items.reduce((sum, i) => sum + (i.pageCount || 1), 0);
-              const firstItem = items[0];
+              const fallbackFiles =
+                items.length === 0 && order.files?.length
+                  ? order.files.map((f, idx) => ({
+                      id: f.fileId || `${order.id}_file_${idx}`,
+                      documentName: f.fileName,
+                      pageCount: f.pageCount || 1,
+                      copies: order.printSettings?.copies || 1,
+                      paperSize: order.printSettings?.paperSize || "A4",
+                      colorMode: order.printSettings?.colorMode || "BW",
+                      sides: order.printSettings?.sides || "SINGLE",
+                    }))
+                  : items;
+              const isNew = ["ORDER_RECEIVED", "SUBMITTED", "PAYMENT_PENDING"].includes(order.status);
+              const totalPages = order.totalPages || fallbackFiles.reduce((sum, i) => sum + (i.pageCount || 1), 0) || 1;
+              const firstItem = fallbackFiles[0];
+              const copies = firstItem?.copies || order.printSettings?.copies || 1;
+              const paperSize = firstItem?.paperSize || order.printSettings?.paperSize || "A4";
+              const colorMode = firstItem?.colorMode || order.printSettings?.colorMode || "BW";
+              const sides = firstItem?.sides || order.printSettings?.sides || "SINGLE";
 
               return (
                 <div
@@ -517,14 +535,14 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
                   {/* Files Section (Screen 17) */}
                   <div style={{ background: "#f8fafc", borderRadius: 12, padding: "10px 12px", border: "1px solid #e2e8f0" }}>
                     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                      {items.map((item, idx) => (
+                      {fallbackFiles.map((item, idx) => (
                         <div key={item.id || idx} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5 }}>
                           <span style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, color: "var(--pf-text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "70%" }}>
                             <FileText size={14} color="var(--pf-blue-600)" style={{ flexShrink: 0 }} />
                             {item.documentName}
                           </span>
                           <span style={{ color: "var(--pf-text-secondary)", fontWeight: 600, flexShrink: 0 }}>
-                            {item.pageCount || 1} {item.pageCount === 1 ? "page" : "pages"}
+                            {item.pageCount || 1} {(item.pageCount || 1) === 1 ? "page" : "pages"}
                           </span>
                         </div>
                       ))}
@@ -533,7 +551,7 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
 
                   {/* Specs & Pricing Line */}
                   <div style={{ fontSize: 12, color: "var(--pf-text-tertiary)", lineHeight: 1.4 }}>
-                    {totalPages} pages · {firstItem?.paperSize || "A4"} · {firstItem?.colorMode === "COLOR" ? "Color" : "B&W"} · {firstItem?.sides === "DOUBLE" ? "Double-sided" : "Single-sided"} · {firstItem?.copies || 1} copy
+                    {totalPages} {totalPages === 1 ? "page" : "pages"} · {paperSize} · {colorMode === "COLOR" ? "Color" : "B&W"} · {sides === "DOUBLE" ? "Double-sided" : "Single-sided"} · {copies} {copies === 1 ? "copy" : "copies"}
                   </div>
 
                   {/* Price & Payment Badge */}

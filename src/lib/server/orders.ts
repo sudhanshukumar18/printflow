@@ -36,6 +36,7 @@ export const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 
 export interface CreateOrderServerPayload {
   shopId: string;
+  orderNumber?: string;
   customerId?: string;
   customerName: string;
   customerPhone: string;
@@ -72,6 +73,7 @@ export async function createOrderOnServer(
 ): Promise<{ order: PrintOrder; trackingToken: string }> {
   const {
     shopId,
+    orderNumber: requestedOrderNumber,
     customerId = `cust_${Date.now()}`,
     customerName,
     customerPhone,
@@ -105,7 +107,10 @@ export async function createOrderOnServer(
   });
 
   const now = new Date().toISOString();
-  const orderNumber = generateOrderNumber();
+  const orderNumber =
+    requestedOrderNumber && /^PF[A-Z0-9]{4,12}$/i.test(requestedOrderNumber.trim())
+      ? requestedOrderNumber.trim().toUpperCase()
+      : generateOrderNumber();
   const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
   // Generate cryptographically random tracking token & hash
@@ -260,7 +265,7 @@ export async function updateOrderStatusOnServer(params: {
   }
 
   const now = new Date().toISOString();
-  const updateFields: Record<string, any> = {
+  const updateFields: Record<string, unknown> = {
     status: newStatus,
     updatedAt: now,
   };
@@ -330,7 +335,7 @@ export async function verifyOrderPaymentOnServer(params: {
   }
 
   const now = new Date().toISOString();
-  const updateFields: Record<string, any> = {
+  const updateFields: Record<string, unknown> = {
     paymentStatus,
     paymentVerifiedAt: now,
     paymentVerifiedBy: userId,
@@ -395,7 +400,7 @@ export async function submitPaymentEvidenceOnServer(params: {
   }
 
   const now = new Date().toISOString();
-  const updateFields: Record<string, any> = {
+  const updateFields: Record<string, unknown> = {
     updatedAt: now,
     "payment.evidenceSubmittedAt": now,
   };

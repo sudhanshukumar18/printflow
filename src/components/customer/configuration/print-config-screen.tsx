@@ -16,7 +16,7 @@ import { DEMO_PRICING_RULES, DEMO_SERVICES } from "@/lib/mock-data";
 import { getShopFromDB } from "@/lib/db-service";
 import { getShopById } from "@/lib/multi-shop";
 import { UpiCheckoutModal } from "../checkout/upi-checkout-modal";
-import type { PaperSize, ColorMode, Sides, Orientation, ServiceType, OrderItemService, PrintPreset } from "@/lib/types";
+import type { PaperSize, ColorMode, Sides, Orientation, ServiceType, OrderItemService, PrintPreset, PaymentGatewayProvider, PaymentGatewaySettings } from "@/lib/types";
 import {
   PAPER_SIZE_LABELS,
   COLOR_MODE_LABELS,
@@ -65,10 +65,23 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
   const [submittedPaymentMethod, setSubmittedPaymentMethod] = useState<"UPI" | "COUNTER">("UPI");
 
   const [createdOrderNumber, setCreatedOrderNumber] = useState("");
+  const [submittedAutoVerified, setSubmittedAutoVerified] = useState(false);
+  const [submittedTotalAmount, setSubmittedTotalAmount] = useState(0);
   const [showUpiModal, setShowUpiModal] = useState(false);
   const [provisionalOrderNumber, setProvisionalOrderNumber] = useState("");
+  const [gatewayServerOrder, setGatewayServerOrder] = useState<{
+    orderId: string;
+    orderNumber: string;
+    trackingToken: string;
+  } | null>(null);
 
-  const [targetShop, setTargetShop] = useState<{ id: string; name: string; upiId: string; address?: string }>({
+  const [targetShop, setTargetShop] = useState<{
+    id: string;
+    name: string;
+    upiId: string;
+    address?: string;
+    paymentGateway?: PaymentGatewaySettings;
+  }>({
     id: "center_001",
     name: "QuickPrint Hub",
     upiId: "quickprint@okhdfcbank",
@@ -93,6 +106,17 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
       }
 
       const centerId = localStorage.getItem("printflow_target_center_id") || "center_001";
+      let localGatewayFallback: PaymentGatewaySettings | undefined;
+      try {
+        const savedInfo = localStorage.getItem("printflow_shop_info");
+        if (savedInfo) {
+          const parsedInfo = JSON.parse(savedInfo);
+          if (parsedInfo?.paymentGateway) {
+            localGatewayFallback = parsedInfo.paymentGateway;
+          }
+        }
+      } catch {}
+
       getShopFromDB(centerId).then((shop) => {
         if (shop) {
           setTargetShop({
@@ -100,6 +124,7 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
             name: shop.name,
             upiId: shop.upiId || "quickprint@okhdfcbank",
             address: shop.address || "Shop 12, University Road, Near Gate 3",
+            paymentGateway: shop.paymentGateway || localGatewayFallback,
           });
         } else {
           const local = getShopById(centerId);
@@ -109,7 +134,10 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
               name: local.name,
               upiId: local.upiId || "quickprint@okhdfcbank",
               address: local.address || "Shop 12, University Road, Near Gate 3",
+              paymentGateway: local.paymentGateway || localGatewayFallback,
             });
+          } else if (localGatewayFallback) {
+            setTargetShop((prev) => ({ ...prev, paymentGateway: localGatewayFallback }));
           }
         }
       });
@@ -186,7 +214,70 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
 
     const orderNum = generateOrderNumber();
     setProvisionalOrderNumber(orderNum);
+    setGatewayServerOrder(null);
+    setSubmittedAutoVerified(false);
     setShowUpiModal(true);
+  };
+
+  // Creates an authoritative server order before starting Razorpay/Cashfree/PhonePe gateway flow
+  const handleEnsureServerOrder = async (): Promise<{
+    orderId: string;
+    orderNumber: string;
+    trackingToken: string;
+  } | null> => {
+    if (gatewayServerOrder) return gatewayServerOrder;
+
+    const orderNum = provisionalOrderNumber || generateOrderNumber();
+    try {
+      const res = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shopId: targetShop.id,
+          orderNumber: orderNum,
+          customerId: user?.id || `cust_${Date.now()}`,
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          customerNotes: customerNotes.trim() || undefined,
+          paymentMethod: "UPI",
+          files: uploadFiles.map((f) => ({
+            fileId: f.documentId || f.id,
+            fileName: f.name,
+            fileType: f.type,
+            pageCount: f.pageCount || 1,
+            fileSize: f.size,
+            storagePath: `orders/${orderNum}/${f.name}`,
+          })),
+          printSettings: printConfig,
+          services: selectedServices,
+          deliveryFee: 0,
+        }),
+      });
+
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data?.order?.id || !data?.trackingToken) return null;
+
+      const info = {
+        orderId: data.order.id as string,
+        orderNumber: (data.order.orderNumber || orderNum) as string,
+        trackingToken: data.trackingToken as string,
+      };
+      setGatewayServerOrder(info);
+      setProvisionalOrderNumber(info.orderNumber);
+
+      if (typeof window !== "undefined") {
+        try {
+          const tokenMap = JSON.parse(localStorage.getItem("printflow_tracking_tokens") || "{}");
+          tokenMap[info.orderNumber] = info.trackingToken;
+          tokenMap[info.orderId] = info.trackingToken;
+          localStorage.setItem("printflow_tracking_tokens", JSON.stringify(tokenMap));
+        } catch {}
+      }
+      return info;
+    } catch {
+      return null;
+    }
   };
 
   // Counter Checkout Trigger
@@ -277,6 +368,7 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
 
     setCreatedOrderNumber(order.orderNumber);
     setSubmittedPaymentMethod("COUNTER");
+    setSubmittedTotalAmount(priceBreakdown.total);
     setShowSuccess(true);
     setTimeout(() => {
       resetPrintConfig();
@@ -284,9 +376,23 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
     }, 500);
   };
 
-  // UPI payment submitted with UTR / Intent
-  const handleUpiPaymentConfirmed = (details: { upiRefNumber?: string; upiApp: string }) => {
-    const orderNum = provisionalOrderNumber || generateOrderNumber();
+  // UPI payment submitted with UTR / Intent or Auto-Verified Gateway
+  const handleUpiPaymentConfirmed = (details: {
+    upiRefNumber?: string;
+    upiApp: string;
+    autoVerified?: boolean;
+    gateway?: PaymentGatewayProvider;
+    gatewayOrderId?: string;
+    gatewayPaymentId?: string;
+    accepted?: boolean;
+    serverOrderId?: string;
+    trackingToken?: string;
+  }) => {
+    const orderNum = gatewayServerOrder?.orderNumber || provisionalOrderNumber || generateOrderNumber();
+    const isVerified = Boolean(details.autoVerified && details.gatewayPaymentId);
+    const resolvedOrderId = details.serverOrderId || gatewayServerOrder?.orderId;
+    const resolvedTrackingToken = details.trackingToken || gatewayServerOrder?.trackingToken;
+
     const order = createOrder(
       {
         customerId: user?.id || `cust_${Date.now()}`,
@@ -297,12 +403,14 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
         shopId: targetShop.id,
         orderId: orderNum,
         orderNumber: orderNum,
-        status: "SUBMITTED",
-        // Strict: online payment starts as PENDING until verified by the shop owner
-        paymentStatus: "PENDING",
+        status: isVerified && details.accepted !== false ? "ACCEPTED" : "SUBMITTED",
+        acceptedAt: isVerified && details.accepted !== false ? new Date().toISOString() : undefined,
+        paymentStatus: isVerified ? "PAID" : "PENDING",
         paymentMethod: "UPI",
-        upiRefNumber: details.upiRefNumber,
-        upiApp: details.upiApp,
+        upiRefNumber: details.gatewayPaymentId || details.upiRefNumber,
+        upiApp: details.gateway || details.upiApp,
+        paymentVerifiedAt: isVerified ? new Date().toISOString() : undefined,
+        paymentVerifiedBy: isVerified ? `GATEWAY:${details.gateway}` : undefined,
         subtotal: priceBreakdown.printingSubtotal,
         serviceTotal: priceBreakdown.serviceTotal,
         deliveryFee: 0,
@@ -328,9 +436,15 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
         },
         payment: {
           method: "UPI",
-          status: "PENDING",
-          utr: details.upiRefNumber,
-          upiApp: details.upiApp,
+          status: isVerified ? "PAID" : "PENDING",
+          utr: details.gatewayPaymentId || details.upiRefNumber,
+          upiApp: details.gateway || details.upiApp,
+          gateway: details.gateway,
+          gatewayOrderId: details.gatewayOrderId,
+          gatewayPaymentId: details.gatewayPaymentId,
+          autoVerified: isVerified,
+          verifiedAt: isVerified ? new Date().toISOString() : undefined,
+          verifiedBy: isVerified ? `GATEWAY:${details.gateway}` : undefined,
         },
       },
       uploadFiles.map((file) => ({
@@ -362,7 +476,14 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
           total: priceBreakdown.total,
         },
         createdAt: new Date().toISOString(),
-      }))
+      })),
+      resolvedOrderId
+        ? {
+            skipServerCreate: true,
+            serverOrderId: resolvedOrderId,
+            trackingToken: resolvedTrackingToken,
+          }
+        : undefined
     );
 
     if (typeof window !== "undefined") {
@@ -374,12 +495,41 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
 
     setCreatedOrderNumber(order.orderNumber);
     setSubmittedPaymentMethod("UPI");
+    setSubmittedAutoVerified(isVerified);
+    setSubmittedTotalAmount(priceBreakdown.total);
     setShowSuccess(true);
     setTimeout(() => {
       resetPrintConfig();
       clearUploadFiles();
     }, 500);
   };
+
+  const upiModalElement = (
+    <UpiCheckoutModal
+      isOpen={showUpiModal}
+      onClose={() => {
+        setShowUpiModal(false);
+        if (createdOrderNumber) {
+          if (onNavigateToOrders) onNavigateToOrders();
+          else onBack();
+        }
+      }}
+      onViewOrder={() => {
+        setShowUpiModal(false);
+        if (onNavigateToOrders) onNavigateToOrders();
+        else onBack();
+      }}
+      orderNumber={createdOrderNumber || provisionalOrderNumber || "PF1971"}
+      amount={submittedTotalAmount || priceBreakdown.total}
+      shopName={targetShop.name}
+      shopUpiId={targetShop.upiId}
+      customerName={customerName}
+      customerPhone={customerPhone}
+      gatewaySettings={targetShop.paymentGateway}
+      onEnsureServerOrder={handleEnsureServerOrder}
+      onPaymentConfirmed={handleUpiPaymentConfirmed}
+    />
+  );
 
   // Screen 07 — Order Submitted View
   if (showSuccess) {
@@ -425,26 +575,48 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
           Your order has been sent to <strong>{targetShop.name}</strong>.
         </p>
 
-        {/* Status Callout: Waiting for shop confirmation */}
-        <div
-          style={{
-            background: "#eff6ff",
-            border: "1px solid #bfdbfe",
-            borderRadius: 12,
-            padding: "12px 16px",
-            margin: "16px auto 24px",
-            maxWidth: 440,
-            textAlign: "left",
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-          }}
-        >
-          <Clock size={20} style={{ color: "var(--pf-blue-600)", flexShrink: 0 }} />
-          <div style={{ fontSize: 13, color: "#1e40af" }}>
-            <strong>Waiting for shop confirmation.</strong> We&apos;ll notify you when the shop accepts your order.
+        {/* Status Callout */}
+        {submittedAutoVerified ? (
+          <div
+            style={{
+              background: "#ecfdf5",
+              border: "1px solid #86efac",
+              borderRadius: 12,
+              padding: "12px 16px",
+              margin: "16px auto 24px",
+              maxWidth: 440,
+              textAlign: "left",
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+            }}
+          >
+            <CheckCircle2 size={20} style={{ color: "#16a34a", flexShrink: 0 }} />
+            <div style={{ fontSize: 13, color: "#14532d" }}>
+              <strong>Payment verified &amp; sent straight to print queue!</strong> Your order is accepted and queued automatically.
+            </div>
           </div>
-        </div>
+        ) : (
+          <div
+            style={{
+              background: "#eff6ff",
+              border: "1px solid #bfdbfe",
+              borderRadius: 12,
+              padding: "12px 16px",
+              margin: "16px auto 24px",
+              maxWidth: 440,
+              textAlign: "left",
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+            }}
+          >
+            <Clock size={20} style={{ color: "var(--pf-blue-600)", flexShrink: 0 }} />
+            <div style={{ fontSize: 13, color: "#1e40af" }}>
+              <strong>Waiting for shop confirmation.</strong> We&apos;ll notify you when the shop accepts your order.
+            </div>
+          </div>
+        )}
 
         {/* Detailed Order Card */}
         <div
@@ -463,22 +635,41 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
               Payment
             </p>
             {submittedPaymentMethod === "UPI" ? (
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <div>
-                  <span style={{ fontSize: 14, fontWeight: 700, color: "#d97706", display: "flex", alignItems: "center", gap: 6 }}>
-                    <Clock size={16} /> UPI Submitted (Pending Verification)
-                  </span>
-                  <span style={{ fontSize: 12, color: "var(--pf-text-tertiary)", display: "block", marginTop: 2 }}>
-                    Owner will verify before printing
-                  </span>
+              submittedAutoVerified ? (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <span style={{ fontSize: 14, fontWeight: 700, color: "#16a34a", display: "flex", alignItems: "center", gap: 6 }}>
+                      <CheckCircle2 size={16} /> Paid &amp; Verified Automatically
+                    </span>
+                    <span style={{ fontSize: 12, color: "var(--pf-text-tertiary)", display: "block", marginTop: 2 }}>
+                      Queued straight for printing
+                    </span>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <span style={{ fontSize: 11, color: "var(--pf-text-tertiary)", display: "block" }}>Paid</span>
+                    <span style={{ fontSize: 18, fontWeight: 800, color: "#15803d" }}>
+                      {formatCurrency(submittedTotalAmount || priceBreakdown.total)}
+                    </span>
+                  </div>
                 </div>
-                <div style={{ textAlign: "right" }}>
-                  <span style={{ fontSize: 11, color: "var(--pf-text-tertiary)", display: "block" }}>Amount</span>
-                  <span style={{ fontSize: 18, fontWeight: 800, color: "#b45309" }}>
-                    {formatCurrency(priceBreakdown.total)}
-                  </span>
+              ) : (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <span style={{ fontSize: 14, fontWeight: 700, color: "#d97706", display: "flex", alignItems: "center", gap: 6 }}>
+                      <Clock size={16} /> UPI Submitted (Pending Verification)
+                    </span>
+                    <span style={{ fontSize: 12, color: "var(--pf-text-tertiary)", display: "block", marginTop: 2 }}>
+                      Owner will verify before printing
+                    </span>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <span style={{ fontSize: 11, color: "var(--pf-text-tertiary)", display: "block" }}>Amount</span>
+                    <span style={{ fontSize: 18, fontWeight: 800, color: "#b45309" }}>
+                      {formatCurrency(submittedTotalAmount || priceBreakdown.total)}
+                    </span>
+                  </div>
                 </div>
-              </div>
+              )
             ) : (
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <div>
@@ -486,13 +677,13 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
                     <Banknote size={16} /> PAY AT COUNTER
                   </span>
                   <span style={{ fontSize: 12, color: "var(--pf-text-tertiary)", display: "block", marginTop: 2 }}>
-                    {formatCurrency(priceBreakdown.total)} due at pickup
+                    {formatCurrency(submittedTotalAmount || priceBreakdown.total)} due at pickup
                   </span>
                 </div>
                 <div style={{ textAlign: "right" }}>
                   <span style={{ fontSize: 11, color: "var(--pf-text-tertiary)", display: "block" }}>Amount Due</span>
                   <span style={{ fontSize: 18, fontWeight: 800, color: "var(--pf-text-primary)" }}>
-                    {formatCurrency(priceBreakdown.total)}
+                    {formatCurrency(submittedTotalAmount || priceBreakdown.total)}
                   </span>
                 </div>
               </div>
@@ -534,6 +725,8 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
             Back to Home
           </button>
         </div>
+
+        {upiModalElement}
       </div>
     );
   }
@@ -861,27 +1054,7 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
           </div>
         </div>
 
-        {/* Dedicated Direct UPI Checkout Modal */}
-        <UpiCheckoutModal
-          isOpen={showUpiModal}
-          onClose={() => {
-            setShowUpiModal(false);
-            if (createdOrderNumber) {
-              if (onNavigateToOrders) onNavigateToOrders();
-              else onBack();
-            }
-          }}
-          onViewOrder={() => {
-            setShowUpiModal(false);
-            if (onNavigateToOrders) onNavigateToOrders();
-            else onBack();
-          }}
-          orderNumber={createdOrderNumber || provisionalOrderNumber || "PF1971"}
-          amount={priceBreakdown.total}
-          shopName={targetShop.name}
-          shopUpiId={targetShop.upiId}
-          onPaymentConfirmed={handleUpiPaymentConfirmed}
-        />
+        {upiModalElement}
       </div>
     );
   }

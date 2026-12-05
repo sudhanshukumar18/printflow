@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   Search, Printer, CheckCircle2, Clock, Eye,
-  ArrowRight, Check, XCircle, FileText, Filter, Banknote
+  Check, XCircle, FileText, Banknote, ShieldCheck, Phone
 } from "lucide-react";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { useSubscription } from "@/hooks/use-subscription";
@@ -14,35 +14,125 @@ import { OrderInspectModal } from "./order-inspect-modal";
 
 type QueueTab = "ALL" | "ORDER_RECEIVED" | "ACCEPTED" | "PRINTING" | "READY" | "COMPLETED";
 
-interface OwnerQueueProps {
-  onSelectOrder?: (orderId: string) => void;
+const QUEUE_STEPS = [
+  { key: "WAITING", label: "Waiting" },
+  { key: "ACCEPTED", label: "Accepted" },
+  { key: "PRINTING", label: "Printing" },
+  { key: "READY", label: "Ready" },
+] as const;
+
+function getStepIndex(status: OrderStatus): number {
+  switch (status) {
+    case "SUBMITTED":
+    case "ORDER_RECEIVED":
+    case "PAYMENT_PENDING":
+      return 0;
+    case "ACCEPTED":
+      return 1;
+    case "PRINTING":
+    case "QUALITY_CHECK":
+      return 2;
+    case "READY":
+      return 3;
+    case "COLLECTED":
+    case "COMPLETED":
+      return 4;
+    default:
+      return -1;
+  }
 }
 
-export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
+function getFifoStageTimer(
+  order: PrintOrder,
+  nowMs: number
+): { label: string; bg: string; color: string; border: string } | null {
+  const stageMap: Record<string, { prefix: string; since?: string }> = {
+    SUBMITTED: { prefix: "Waiting", since: order.createdAt },
+    ORDER_RECEIVED: { prefix: "Waiting", since: order.createdAt },
+    PAYMENT_PENDING: { prefix: "Waiting", since: order.createdAt },
+    ACCEPTED: { prefix: "Accepted", since: order.acceptedAt || order.createdAt },
+    PRINTING: { prefix: "Printing", since: order.printingAt || order.printingStartedAt || order.acceptedAt || order.createdAt },
+    QUALITY_CHECK: { prefix: "Checking", since: order.qualityCheckedAt || order.createdAt },
+    READY: { prefix: "Ready", since: order.readyAt || order.createdAt },
+  };
+
+  const info = stageMap[order.status];
+  if (!info || !info.since) return null;
+
+  const diffMs = Math.max(0, nowMs - new Date(info.since).getTime());
+  const mins = Math.floor(diffMs / 60000);
+  const duration = mins < 1 ? "<1m" : mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
+
+  const isBottleneckWarn = mins >= 5 && order.status !== "READY";
+  const isBottleneckHigh = mins >= 15 && order.status !== "READY";
+
+  if (isBottleneckHigh) {
+    return {
+      label: `${info.prefix} ${duration}`,
+      bg: "#fef2f2",
+      color: "#b91c1c",
+      border: "#fecaca",
+    };
+  }
+  if (isBottleneckWarn) {
+    return {
+      label: `${info.prefix} ${duration}`,
+      bg: "#fffbeb",
+      color: "#b45309",
+      border: "#fde68a",
+    };
+  }
+  return {
+    label: `${info.prefix} ${duration}`,
+    bg: "#f1f5f9",
+    color: "#475569",
+    border: "#e2e8f0",
+  };
+}
+
+export function OwnerQueue() {
   const { orders, getOrderItems, updateOrderStatus, updatePaymentStatus } = useOrderStore();
   const { isReadOnly, checkCanMutate } = useSubscription();
   const [activeTab, setActiveTab] = useState<QueueTab>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [inspectingOrder, setInspectingOrder] = useState<PrintOrder | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, 30000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Filter orders
   const filteredOrders = useMemo(() => {
     return orders.filter((order) => {
       // Tab filter
-      if (activeTab === "ORDER_RECEIVED" && !["ORDER_RECEIVED", "SUBMITTED"].includes(order.status)) return false;
+      if (activeTab === "ORDER_RECEIVED" && !["ORDER_RECEIVED", "SUBMITTED", "PAYMENT_PENDING"].includes(order.status)) return false;
       if (activeTab === "ACCEPTED" && order.status !== "ACCEPTED") return false;
       if (activeTab === "PRINTING" && order.status !== "PRINTING") return false;
       if (activeTab === "READY" && !["QUALITY_CHECK", "READY"].includes(order.status)) return false;
-      if (activeTab === "COMPLETED" && order.status !== "COMPLETED") return false;
+      if (activeTab === "COMPLETED" && !["COLLECTED", "COMPLETED"].includes(order.status)) return false;
 
       // Search filter
       if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
+        const query = searchQuery.toLowerCase().trim();
         const matchesNumber = order.orderNumber.toLowerCase().includes(query);
         const matchesCustomer = order.customerName?.toLowerCase().includes(query);
+        const matchesPhone = order.customerPhone?.toLowerCase().includes(query);
+        const matchesPin = order.pickupCode?.toLowerCase().includes(query);
         const items = getOrderItems(order.id);
-        const matchesDoc = items.some((i) => i.documentName.toLowerCase().includes(query));
-        return matchesNumber || matchesCustomer || matchesDoc;
+        const matchesItemDoc = items.some((i) => i.documentName.toLowerCase().includes(query));
+        const matchesFileDoc = (order.files || []).some((f) => f.fileName.toLowerCase().includes(query));
+        return Boolean(
+          matchesNumber ||
+            matchesCustomer ||
+            matchesPhone ||
+            matchesPin ||
+            matchesItemDoc ||
+            matchesFileDoc
+        );
       }
 
       return true;
@@ -53,28 +143,45 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
   const counts = useMemo(() => {
     return {
       ALL: orders.length,
-      ORDER_RECEIVED: orders.filter((o) => ["ORDER_RECEIVED", "SUBMITTED"].includes(o.status)).length,
+      ORDER_RECEIVED: orders.filter((o) => ["ORDER_RECEIVED", "SUBMITTED", "PAYMENT_PENDING"].includes(o.status)).length,
       ACCEPTED: orders.filter((o) => o.status === "ACCEPTED").length,
       PRINTING: orders.filter((o) => o.status === "PRINTING").length,
       READY: orders.filter((o) => ["QUALITY_CHECK", "READY"].includes(o.status)).length,
-      COMPLETED: orders.filter((o) => o.status === "COMPLETED").length,
+      COMPLETED: orders.filter((o) => ["COLLECTED", "COMPLETED"].includes(o.status)).length,
     };
   }, [orders]);
 
   const handleQuickAdvance = (order: PrintOrder) => {
     if (!checkCanMutate("Advancing order status")) return;
-    if (order.status === "ORDER_RECEIVED" || order.status === "SUBMITTED") {
+    if (order.status === "ORDER_RECEIVED" || order.status === "SUBMITTED" || order.status === "PAYMENT_PENDING") {
       updateOrderStatus(order.id, "ACCEPTED");
+      return;
+    }
+    if (order.status === "READY") {
+      if (order.paymentMethod === "COUNTER" || order.paymentStatus === "PAY_AT_COUNTER") {
+        updatePaymentStatus(order.id, "PAID_AT_COUNTER", { verifiedBy: "Counter Staff" });
+      }
+      updateOrderStatus(order.id, "COLLECTED");
       return;
     }
     const transitions = ORDER_STATUS_TRANSITIONS[order.status];
     if (transitions && transitions.length > 0) {
       // Pick first non-cancelled status
-      const nextStatus = transitions.find((s) => s !== "CANCELLED") || transitions[0];
+      const nextStatus = transitions.find((s) => s !== "CANCELLED" && s !== "REJECTED") || transitions[0];
       if (nextStatus) {
         updateOrderStatus(order.id, nextStatus);
       }
     }
+  };
+
+  const handleVerifyUpi = (order: PrintOrder) => {
+    if (!checkCanMutate("Verifying UPI payment")) return;
+    updatePaymentStatus(order.id, "PAID", { verifiedBy: "Shop Owner" });
+  };
+
+  const handleRejectOrder = (order: PrintOrder) => {
+    if (!checkCanMutate("Rejecting order")) return;
+    updateOrderStatus(order.id, "REJECTED");
   };
 
   const getQuickActionLabel = (status: OrderStatus) => {
@@ -126,7 +233,7 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
             type="text"
             className="pf-input"
             style={{ paddingLeft: 42 }}
-            placeholder="Search by order #, customer, or file name..."
+            placeholder="Search by order #, customer, phone, PIN, or file name..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -215,47 +322,64 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
         ) : (
           filteredOrders.map((order) => {
             const items = getOrderItems(order.id);
+            const fallbackFiles =
+              items.length === 0 && order.files?.length
+                ? order.files.map((f, idx) => ({
+                    id: f.fileId || `${order.id}_file_${idx}`,
+                    documentName: f.fileName,
+                    pageCount: f.pageCount || 1,
+                    copies: order.printSettings?.copies || 1,
+                    paperSize: order.printSettings?.paperSize || "A4",
+                    colorMode: order.printSettings?.colorMode || "BW",
+                    sides: order.printSettings?.sides || "SINGLE",
+                    services: [] as { name: string }[],
+                  }))
+                : items;
             const quickAction = getQuickActionLabel(order.status);
-            const isUrgent = order.status === "ORDER_RECEIVED";
+            const isNewOrder = ["ORDER_RECEIVED", "SUBMITTED", "PAYMENT_PENDING"].includes(order.status);
+            const isPendingUpi =
+              order.paymentStatus === "PENDING" &&
+              !["REJECTED", "CANCELLED"].includes(order.status);
+            const isDoneOrRejected = ["COLLECTED", "COMPLETED", "REJECTED", "CANCELLED"].includes(order.status);
+            const activeStepIdx = getStepIndex(order.status);
+            const fifoTimer = getFifoStageTimer(order, nowMs);
 
             return (
               <div
                 key={order.id}
-                className={`pf-queue-card ${isUrgent ? "pf-queue-card-next" : ""}`}
+                className={`pf-queue-card ${isNewOrder ? "pf-queue-card-next" : ""}`}
                 style={{
                   background: "white",
                   borderRadius: "var(--pf-radius-lg)",
                   padding: 18,
-                  border: isUrgent ? "1.5px solid var(--pf-blue-400)" : "1px solid var(--pf-border-subtle)",
-                  boxShadow: isUrgent ? "0 4px 18px rgba(59, 130, 246, 0.12)" : "var(--pf-shadow-sm)",
+                  border: isNewOrder ? "1.5px solid var(--pf-blue-400)" : "1px solid var(--pf-border-subtle)",
+                  boxShadow: isNewOrder ? "0 4px 18px rgba(59, 130, 246, 0.12)" : "var(--pf-shadow-sm)",
                 }}
               >
-                {/* Top Row: Order # & Status Badge */}
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                {/* Top Row: Order # & Badges + Live FIFO Timer */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <span style={{ fontSize: 16, fontWeight: 800, color: "var(--pf-text-primary)" }}>
                       #{order.orderNumber}
                     </span>
-                    <span
-                      className={`pf-badge ${
-                        order.status === "READY" || order.status === "COMPLETED"
-                          ? "pf-badge-green"
-                          : order.status === "PRINTING"
-                          ? "pf-badge-orange"
-                          : order.status === "ORDER_RECEIVED"
-                          ? "pf-badge-blue"
-                          : "pf-badge-yellow"
-                      }`}
-                    >
-                      {ORDER_STATUS_LABELS[order.status]}
-                    </span>
+                    {(order.status === "REJECTED" || order.status === "CANCELLED" || order.status === "COLLECTED" || order.status === "COMPLETED") && (
+                      <span
+                        className={`pf-badge ${
+                          order.status === "COLLECTED" || order.status === "COMPLETED"
+                            ? "pf-badge-green"
+                            : "pf-badge-red"
+                        }`}
+                      >
+                        {ORDER_STATUS_LABELS[order.status]}
+                      </span>
+                    )}
                     {order.paymentStatus === "PAID" ? (
                       <span className="pf-badge pf-badge-green" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
-                        <CheckCircle2 size={11} /> ✓ PAID
+                        <CheckCircle2 size={11} /> PAID
                       </span>
                     ) : order.paymentStatus === "PAID_AT_COUNTER" ? (
                       <span className="pf-badge pf-badge-green" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
-                        <CheckCircle2 size={11} /> ✓ PAID AT COUNTER
+                        <CheckCircle2 size={11} /> PAID AT COUNTER
                       </span>
                     ) : order.paymentStatus === "PAY_AT_COUNTER" ? (
                       <span className="pf-badge pf-badge-blue" style={{ fontSize: 11, display: "inline-flex", alignItems: "center", gap: 3 }}>
@@ -266,31 +390,158 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
                         <Clock size={11} /> PENDING VERIFICATION
                       </span>
                     )}
-                    {isUrgent && (
+                    {order.status === "READY" && order.pickupCode && (
+                      <span
+                        className="pf-badge"
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 800,
+                          fontFamily: "monospace",
+                          background: "#ecfdf5",
+                          color: "#047857",
+                          border: "1px solid #a7f3d0",
+                        }}
+                      >
+                        PIN {order.pickupCode}
+                      </span>
+                    )}
+                    {isNewOrder && (
                       <span className="pf-badge pf-badge-red" style={{ fontSize: 10, animation: "timelinePulse 2s infinite" }}>
                         Action Required
                       </span>
                     )}
                   </div>
 
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--pf-text-tertiary)" }}>
-                    <Clock size={13} />
-                    {formatRelativeTime(order.createdAt)}
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    {fifoTimer ? (
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 5,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          padding: "3px 10px",
+                          borderRadius: 999,
+                          background: fifoTimer.bg,
+                          color: fifoTimer.color,
+                          border: `1px solid ${fifoTimer.border}`,
+                        }}
+                        title="Time spent in current queue stage"
+                      >
+                        <Clock size={12} />
+                        {fifoTimer.label}
+                      </span>
+                    ) : (
+                      <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--pf-text-tertiary)" }}>
+                        <Clock size={13} />
+                        {formatRelativeTime(order.createdAt)}
+                      </div>
+                    )}
                   </div>
                 </div>
+
+                {/* Compact 4-Step Progress Strip (Waiting -> Accepted -> Printing -> Ready) */}
+                {activeStepIdx >= 0 && (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 4,
+                      padding: "8px 12px",
+                      marginBottom: 12,
+                      borderRadius: 10,
+                      background: "#f8fafc",
+                      border: "1px solid #e2e8f0",
+                    }}
+                  >
+                    {QUEUE_STEPS.map((step, idx) => {
+                      const isDone = activeStepIdx > idx || (activeStepIdx === 4);
+                      const isCurrent = activeStepIdx === idx;
+                      const accentColor =
+                        idx === 0
+                          ? "#2563eb"
+                          : idx === 1
+                          ? "#4f46e5"
+                          : idx === 2
+                          ? "#ea580c"
+                          : "#16a34a";
+
+                      return (
+                        <React.Fragment key={step.key}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+                            <span
+                              style={{
+                                width: 16,
+                                height: 16,
+                                borderRadius: "50%",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                fontSize: 10,
+                                fontWeight: 800,
+                                background: isDone
+                                  ? "#16a34a"
+                                  : isCurrent
+                                  ? accentColor
+                                  : "#e2e8f0",
+                                color: isDone || isCurrent ? "#ffffff" : "#94a3b8",
+                                boxShadow: isCurrent ? `0 0 0 3px ${accentColor}22` : "none",
+                              }}
+                            >
+                              {isDone ? <Check size={10} strokeWidth={3} /> : idx + 1}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: 11.5,
+                                fontWeight: isCurrent ? 800 : isDone ? 700 : 600,
+                                color: isCurrent
+                                  ? accentColor
+                                  : isDone
+                                  ? "#15803d"
+                                  : "#94a3b8",
+                              }}
+                            >
+                              {step.label}
+                            </span>
+                          </div>
+                          {idx < QUEUE_STEPS.length - 1 && (
+                            <div
+                              style={{
+                                flex: 1,
+                                height: 2,
+                                minWidth: 10,
+                                borderRadius: 999,
+                                background: activeStepIdx > idx ? "#86efac" : "#e2e8f0",
+                              }}
+                            />
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Customer and Document Details */}
                 <div style={{ marginBottom: 14 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                    <span style={{ fontSize: 14, fontWeight: 700, color: "var(--pf-text-primary)" }}>
-                      {order.customerName || "Customer"}
-                    </span>
-                    <span style={{ fontSize: 15, fontWeight: 800, color: "var(--pf-text-primary)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                      <span style={{ fontSize: 14, fontWeight: 700, color: "var(--pf-text-primary)" }}>
+                        {order.customerName || "Customer"}
+                      </span>
+                      {order.customerPhone && (
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: "var(--pf-text-tertiary)" }}>
+                          <Phone size={11.5} />
+                          {order.customerPhone}
+                        </span>
+                      )}
+                    </div>
+                    <span style={{ fontSize: 15, fontWeight: 800, color: "var(--pf-text-primary)", fontVariantNumeric: "tabular-nums" }}>
                       {formatCurrency(order.totalAmount)}
                     </span>
                   </div>
 
-                  {items.map((item, idx) => (
+                  {fallbackFiles.map((item, idx) => (
                     <div
                       key={item.id || idx}
                       style={{
@@ -301,13 +552,15 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
                         border: "1px solid #e2e8f0",
                       }}
                     >
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          <FileText size={15} color="var(--pf-blue-600)" />
-                          <span style={{ fontSize: 13, fontWeight: 600 }}>{item.documentName}</span>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6, gap: 8 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                          <FileText size={15} color="var(--pf-blue-600)" style={{ flexShrink: 0 }} />
+                          <span style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {item.documentName}
+                          </span>
                         </div>
-                        <span style={{ fontSize: 12, color: "var(--pf-text-secondary)" }}>
-                          {item.pageCount} pages × {item.copies} {item.copies > 1 ? "copies" : "copy"}
+                        <span style={{ fontSize: 12, color: "var(--pf-text-secondary)", flexShrink: 0 }}>
+                          {item.pageCount} {item.pageCount === 1 ? "page" : "pages"} × {item.copies} {item.copies > 1 ? "copies" : "copy"}
                         </span>
                       </div>
 
@@ -332,7 +585,7 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
                   ))}
                 </div>
 
-                {/* Bottom Actions Row */}
+                {/* Bottom Actions Row: Compact & Right-Aligned */}
                 <div
                   style={{
                     display: "flex",
@@ -341,25 +594,64 @@ export function OwnerQueue({ onSelectOrder }: OwnerQueueProps) {
                     paddingTop: 12,
                     borderTop: "1px solid var(--pf-border-subtle)",
                     gap: 10,
+                    flexWrap: "wrap",
                   }}
                 >
                   <button
+                    type="button"
                     onClick={() => setInspectingOrder(order)}
                     className="pf-btn pf-btn-secondary pf-btn-sm"
-                    style={{ flex: "0 0 auto" }}
                   >
-                    <Eye size={15} /> View Job Ticket
+                    <Eye size={14} /> View Job Ticket
                   </button>
 
-                  {quickAction && (
-                    <button
-                      onClick={() => handleQuickAdvance(order)}
-                      className={`pf-btn ${quickAction.variant} pf-btn-sm`}
-                      style={{ flex: 1 }}
-                    >
-                      <quickAction.icon size={15} />
-                      {quickAction.label}
-                    </button>
+                  {!isDoneOrRejected && !isReadOnly && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginLeft: "auto" }}>
+                      {isPendingUpi && (
+                        <button
+                          type="button"
+                          onClick={() => handleVerifyUpi(order)}
+                          className="pf-btn pf-btn-sm"
+                          style={{
+                            background: "#ecfdf5",
+                            color: "#047857",
+                            border: "1px solid #a7f3d0",
+                            fontWeight: 700,
+                          }}
+                          title="Verify UPI payment received"
+                        >
+                          <ShieldCheck size={14} /> Verify {formatCurrency(order.totalAmount)}
+                        </button>
+                      )}
+
+                      {isNewOrder && (
+                        <button
+                          type="button"
+                          onClick={() => handleRejectOrder(order)}
+                          className="pf-btn pf-btn-ghost pf-btn-sm"
+                          style={{
+                            color: "#dc2626",
+                            border: "1px solid #fecaca",
+                            background: "#fef2f2",
+                            fontWeight: 600,
+                          }}
+                        >
+                          <XCircle size={14} /> Reject
+                        </button>
+                      )}
+
+                      {quickAction && (
+                        <button
+                          type="button"
+                          onClick={() => handleQuickAdvance(order)}
+                          className={`pf-btn ${quickAction.variant} pf-btn-sm`}
+                          style={{ paddingLeft: 16, paddingRight: 16, fontWeight: 700 }}
+                        >
+                          <quickAction.icon size={15} />
+                          {quickAction.label}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

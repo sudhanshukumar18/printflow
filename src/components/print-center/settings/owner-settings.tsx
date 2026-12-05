@@ -6,7 +6,7 @@ import {
   Palette, Database, HelpCircle, Save, CheckCircle2,
   Copy, Share2, QrCode, ExternalLink, Printer, KeyRound,
   Download, Trash2, Smartphone, Volume2, Clock, MapPin, Phone,
-  HardDrive, ShieldCheck, RefreshCw, FileText, Eye, EyeOff, AlertCircle
+  HardDrive, ShieldCheck, RefreshCw, FileText, Eye, EyeOff, AlertCircle, Zap
 } from "lucide-react";
 import { useUser, useClerk } from "@clerk/nextjs";
 import { useAuth } from "@/contexts/auth-context";
@@ -15,6 +15,8 @@ import { DEMO_PRINT_CENTER } from "@/lib/mock-data";
 import { CounterStandeeModal } from "./counter-standee-modal";
 import { THEMES, ThemeId, applyTheme, getSavedThemeId } from "@/lib/theme";
 import { saveShop, slugify, isUserAdmin, SOLE_ADMIN_EMAIL } from "@/lib/multi-shop";
+import { saveShopToDB } from "@/lib/db-service";
+import type { PaymentGatewayProvider, PaymentGatewaySettings } from "@/lib/types";
 import { CloudStorageManager } from "../../admin/cloud-storage-manager";
 
 type SettingsTab =
@@ -107,6 +109,16 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
   const [linkCopied, setLinkCopied] = useState(false);
   const [showStandeeModal, setShowStandeeModal] = useState(false);
 
+  // Payment Gateway Auto-Verification State
+  const [gatewayProvider, setGatewayProvider] = useState<PaymentGatewayProvider>("NONE");
+  const [autoAcceptPaidOrders, setAutoAcceptPaidOrders] = useState(true);
+  const [gatewayStatus, setGatewayStatus] = useState<{
+    RAZORPAY?: { configured: boolean; webhookSecretConfigured?: boolean };
+    CASHFREE?: { configured: boolean; env?: string };
+    PHONEPE?: { configured: boolean; env?: string };
+  } | null>(null);
+  const [webhookCopied, setWebhookCopied] = useState(false);
+
   // Security / Password State
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -164,11 +176,28 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
         if (typeof parsed.autoAccept === "boolean") setAutoAccept(parsed.autoAccept);
         if (typeof parsed.whatsappAlerts === "boolean") setWhatsappAlerts(parsed.whatsappAlerts);
         if (typeof parsed.soundAlerts === "boolean") setSoundAlerts(parsed.soundAlerts);
+        if (parsed.paymentGateway?.provider) {
+          setGatewayProvider(parsed.paymentGateway.provider);
+          if (typeof parsed.paymentGateway.autoAcceptPaidOrders === "boolean") {
+            setAutoAcceptPaidOrders(parsed.paymentGateway.autoAcceptPaidOrders);
+          }
+        }
       } else if (clerkUser?.fullName) {
         setDisplayName(clerkUser.fullName);
       }
     } catch {}
   }, [clerkUser]);
+
+  useEffect(() => {
+    if (activeTab !== "ordering") return;
+    fetch("/api/payments/gateway-status")
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data?.gateways) setGatewayStatus(data.gateways);
+      })
+      .catch(() => {});
+  }, [activeTab]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -299,6 +328,11 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
       const existing = localStorage.getItem("printflow_shop_info");
       const parsed = existing ? JSON.parse(existing) : {};
       const shopSlug = parsed.slug || slugify(shopName);
+      const paymentGateway: PaymentGatewaySettings = {
+        provider: gatewayProvider,
+        enabled: gatewayProvider !== "NONE",
+        autoAcceptPaidOrders,
+      };
       const updated = {
         ...parsed,
         name: shopName,
@@ -311,13 +345,14 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
         autoAccept,
         whatsappAlerts,
         soundAlerts,
+        paymentGateway,
         updatedAt: new Date().toISOString(),
       };
       localStorage.setItem("printflow_shop_info", JSON.stringify(updated));
 
-      // Sync with global multi-shop registry
+      // Sync with global multi-shop registry & Firestore
       const shopId = parsed.id || authUser?.printCenterId || "center_001";
-      saveShop({
+      const shopRecord = {
         id: shopId,
         ownerId: authUser?.id || "owner_admin",
         name: shopName,
@@ -325,10 +360,13 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
         address: shopAddress,
         phone: shopPhone,
         upiId,
-        status: "ACTIVE",
+        paymentGateway,
+        status: "ACTIVE" as const,
         createdAt: parsed.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
-      });
+      };
+      saveShop(shopRecord);
+      saveShopToDB(shopRecord).catch(() => {});
 
       if (typeof window !== "undefined") {
         setCustomerUrl(`${window.location.origin}/?store=${shopSlug}`);
@@ -353,6 +391,48 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
     const message = `Hello! You can upload documents and configure your prints at ${shopName} directly from your phone here:\n${customerUrl}\n\nSkip the line and pick up when ready!`;
     const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`;
     window.open(waUrl, "_blank");
+  };
+
+  const persistGatewaySettings = (nextProvider: PaymentGatewayProvider, nextAutoAcceptPaid: boolean) => {
+    setGatewayProvider(nextProvider);
+    setAutoAcceptPaidOrders(nextAutoAcceptPaid);
+    try {
+      const existing = localStorage.getItem("printflow_shop_info");
+      const parsed = existing ? JSON.parse(existing) : {};
+      const paymentGateway: PaymentGatewaySettings = {
+        provider: nextProvider,
+        enabled: nextProvider !== "NONE",
+        autoAcceptPaidOrders: nextAutoAcceptPaid,
+      };
+      const shopSlug = parsed.slug || slugify(shopName);
+      const shopId = parsed.id || authUser?.printCenterId || "center_001";
+      localStorage.setItem(
+        "printflow_shop_info",
+        JSON.stringify({ ...parsed, paymentGateway, updatedAt: new Date().toISOString() })
+      );
+      const shopRecord = {
+        id: shopId,
+        ownerId: authUser?.id || "owner_admin",
+        name: shopName,
+        slug: shopSlug,
+        address: shopAddress,
+        phone: shopPhone,
+        upiId,
+        paymentGateway,
+        status: "ACTIVE" as const,
+        createdAt: parsed.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      saveShop(shopRecord);
+      saveShopToDB(shopRecord).catch(() => {});
+      showToast(
+        nextProvider === "NONE"
+          ? "Switched to Direct Exact-Amount UPI QR mode"
+          : `${nextProvider} auto-verification saved`
+      );
+    } catch {
+      showToast("Payment gateway setting updated locally.");
+    }
   };
 
   const handleExportCSV = () => {
@@ -1185,6 +1265,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
                   padding: "18px 20px",
                   borderRadius: "14px",
                   border: "1px solid #e2e8f0",
+                  marginBottom: 24,
                 }}
               >
                 <div>
@@ -1202,6 +1283,207 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
                   }}
                   style={{ width: 20, height: 20, cursor: "pointer", accentColor: "var(--pf-accent, #6366f1)" }}
                 />
+              </div>
+
+              {/* Optional Payment Gateway Auto-Verification */}
+              <div
+                style={{
+                  padding: "20px",
+                  borderRadius: "16px",
+                  border: "1px solid #e2e8f0",
+                  background: "#f8fafc",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>
+                  <div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <Zap size={17} color="var(--pf-accent, #4f46e5)" />
+                      <span style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>
+                        Auto-Verification Payment Gateway (Optional)
+                      </span>
+                    </div>
+                    <p style={{ fontSize: 12.5, color: "#64748b", margin: "4px 0 0" }}>
+                      Exact-amount <code>upi://pay</code> QR is always enabled for free. Optionally connect Razorpay, Cashfree, or PhonePe so paid orders auto-verify and move straight to the print queue.
+                    </p>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))",
+                    gap: 10,
+                    marginBottom: 14,
+                  }}
+                >
+                  {(
+                    [
+                      {
+                        id: "NONE" as const,
+                        title: "Direct UPI QR Only",
+                        desc: "Zero gateway fees • Manual UTR check",
+                        configured: true,
+                      },
+                      {
+                        id: "RAZORPAY" as const,
+                        title: "Razorpay",
+                        desc: "Instant UPI & Webhook auto-verify",
+                        configured: Boolean(gatewayStatus?.RAZORPAY?.configured),
+                      },
+                      {
+                        id: "CASHFREE" as const,
+                        title: "Cashfree PG",
+                        desc: "Instant UPI & Webhook auto-verify",
+                        configured: Boolean(gatewayStatus?.CASHFREE?.configured),
+                      },
+                      {
+                        id: "PHONEPE" as const,
+                        title: "PhonePe PG",
+                        desc: "Instant UPI & X-VERIFY callback",
+                        configured: Boolean(gatewayStatus?.PHONEPE?.configured),
+                      },
+                    ]
+                  ).map((item) => {
+                    const active = gatewayProvider === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => persistGatewaySettings(item.id, autoAcceptPaidOrders)}
+                        style={{
+                          padding: "12px 13px",
+                          borderRadius: "12px",
+                          border: active
+                            ? "2px solid var(--pf-accent, #4f46e5)"
+                            : "1px solid #e2e8f0",
+                          background: "#ffffff",
+                          textAlign: "left",
+                          cursor: "pointer",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 4,
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                          <span style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>
+                            {item.title}
+                          </span>
+                          {item.id !== "NONE" && (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 700,
+                                padding: "2px 7px",
+                                borderRadius: 999,
+                                background: item.configured ? "#dcfce7" : "#fef3c7",
+                                color: item.configured ? "#15803d" : "#b45309",
+                              }}
+                            >
+                              {item.configured ? "Ready" : "Keys Needed"}
+                            </span>
+                          )}
+                        </div>
+                        <span style={{ fontSize: 11, color: "#64748b" }}>{item.desc}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {gatewayProvider !== "NONE" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: "12px 14px",
+                        borderRadius: "12px",
+                        background: "#ffffff",
+                        border: "1px solid #e2e8f0",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                          Auto-move verified paid orders straight to Print Queue
+                        </div>
+                        <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 2 }}>
+                          Skips &ldquo;Waiting for Acceptance&rdquo; and sets status to Accepted immediately upon payment.
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={autoAcceptPaidOrders}
+                        onChange={(e) => persistGatewaySettings(gatewayProvider, e.target.checked)}
+                        style={{ width: 18, height: 18, accentColor: "var(--pf-accent, #4f46e5)" }}
+                      />
+                    </label>
+
+                    <div
+                      style={{
+                        padding: "12px 14px",
+                        borderRadius: "12px",
+                        background: "#ffffff",
+                        border: "1px solid #e2e8f0",
+                        fontSize: 12,
+                        color: "#334155",
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, marginBottom: 6, display: "flex", alignItems: "center", gap: 6 }}>
+                        <AlertCircle size={14} color="#4f46e5" />
+                        <span>Server Environment &amp; Webhook Setup ({gatewayProvider})</span>
+                      </div>
+                      <div style={{ fontSize: 11.5, color: "#64748b", lineHeight: 1.5, marginBottom: 8 }}>
+                        {gatewayProvider === "RAZORPAY" && (
+                          <>Add <code>RAZORPAY_KEY_ID</code>, <code>RAZORPAY_KEY_SECRET</code>, and <code>RAZORPAY_WEBHOOK_SECRET</code> in your server environment.</>
+                        )}
+                        {gatewayProvider === "CASHFREE" && (
+                          <>Add <code>CASHFREE_APP_ID</code>, <code>CASHFREE_SECRET_KEY</code>, and optional <code>CASHFREE_ENV=production</code> in your server environment.</>
+                        )}
+                        {gatewayProvider === "PHONEPE" && (
+                          <>Add <code>PHONEPE_MERCHANT_ID</code>, <code>PHONEPE_SALT_KEY</code>, <code>PHONEPE_SALT_INDEX</code>, and optional <code>PHONEPE_ENV=production</code> in your server environment.</>
+                        )}
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <code
+                          style={{
+                            flex: 1,
+                            padding: "6px 10px",
+                            borderRadius: 8,
+                            background: "#f1f5f9",
+                            fontSize: 11.5,
+                            fontFamily: "monospace",
+                            color: "#0f172a",
+                          }}
+                        >
+                          {typeof window !== "undefined" ? window.location.origin : "https://your-domain.com"}
+                          /api/payments/webhook/{gatewayProvider.toLowerCase()}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const url = `${typeof window !== "undefined" ? window.location.origin : ""}/api/payments/webhook/${gatewayProvider.toLowerCase()}`;
+                            navigator.clipboard?.writeText(url);
+                            setWebhookCopied(true);
+                            setTimeout(() => setWebhookCopied(false), 2000);
+                          }}
+                          style={{
+                            padding: "6px 11px",
+                            borderRadius: 8,
+                            border: "1px solid #cbd5e1",
+                            background: webhookCopied ? "#ecfdf5" : "#ffffff",
+                            color: webhookCopied ? "#047857" : "#334155",
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {webhookCopied ? "Copied!" : "Copy Webhook"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

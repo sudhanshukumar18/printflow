@@ -17,6 +17,7 @@ import { OwnerServices } from "./services/owner-services";
 import { OwnerAnalytics } from "./analytics/owner-analytics";
 import { OwnerSettings } from "./settings/owner-settings";
 import { NotificationsPanel } from "../notifications/notifications-panel";
+import { OrderInspectModal } from "./queue/order-inspect-modal";
 import { ClerkOwnerSidebarFooter } from "../auth/clerk-owner-profile";
 import { getShopForUser, getAllShops, isUserAdmin } from "@/lib/multi-shop";
 import { getDaysRemaining } from "@/lib/subscription";
@@ -31,9 +32,10 @@ export function OwnerApp() {
   const [settingsSubtab, setSettingsSubtab] = useState<SettingsSubtab>("profile");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [inspectingOrderId, setInspectingOrderId] = useState<string | null>(null);
   const [blockedActionToast, setBlockedActionToast] = useState("");
   const { user, isAdmin, switchRole, logout } = useAuth();
-  const { orders, getUnreadCount } = useOrderStore();
+  const { orders, getOrderById, getOrderItems, updateOrderStatus, getUnreadCount } = useOrderStore();
   const { status, planName, daysRemaining, isExpired, isTrial, isReadOnly } = useSubscription();
 
   const [shopName, setShopName] = useState("QuickPrint Hub");
@@ -41,8 +43,8 @@ export function OwnerApp() {
 
   // Listen for read-only blocked mutation events
   useEffect(() => {
-    const handleBlocked = (e: any) => {
-      const action = e?.detail?.action || "This action";
+    const handleBlocked = (e: Event) => {
+      const action = (e as CustomEvent<{ action?: string }>)?.detail?.action || "This action";
       setBlockedActionToast(`Subscription Expired: ${action} is blocked in read-only mode. Upgrade plan to perform mutations.`);
       setTimeout(() => setBlockedActionToast(""), 5000);
     };
@@ -87,7 +89,8 @@ export function OwnerApp() {
 
   const readyPickupCount = orders.filter((o) => o.status === "READY").length;
 
-  const unreadNotifs = user ? getUnreadCount(user.id) : 0;
+  const unreadNotifs = user ? getUnreadCount(user.id, user.role) : 0;
+  const inspectingOrder = inspectingOrderId ? getOrderById(inspectingOrderId) : undefined;
 
   const renderContent = () => {
     switch (activeTab) {
@@ -518,7 +521,30 @@ export function OwnerApp() {
 
       {/* Notifications Panel */}
       {showNotifications && (
-        <NotificationsPanel onClose={() => setShowNotifications(false)} />
+        <NotificationsPanel
+          onClose={() => setShowNotifications(false)}
+          onSelectOrder={(orderId) => {
+            if (getOrderById(orderId)) {
+              setInspectingOrderId(orderId);
+            } else {
+              setActiveTab("queue");
+            }
+          }}
+        />
+      )}
+
+      {/* Inspect Modal triggered from Notifications */}
+      {inspectingOrder && (
+        <OrderInspectModal
+          order={inspectingOrder}
+          items={getOrderItems(inspectingOrder.id)}
+          onClose={() => setInspectingOrderId(null)}
+          onUpdateStatus={(orderId, status) => {
+            if (isReadOnly) return;
+            updateOrderStatus(orderId, status);
+          }}
+          isReadOnly={isReadOnly}
+        />
       )}
 
       {/* Blocked Action Alert Toast in Read-Only Mode */}
