@@ -33,7 +33,12 @@ import {
   updateOrderPaymentStatusInDB,
   subscribeToAllOrders,
   getAllOrdersFromDB,
+  subscribeToShopOrders,
+  getOrdersForShopFromDB,
 } from "@/lib/db-service";
+import { useAuth } from "@/contexts/auth-context";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "@/lib/firebase";
 import { calculatePrice } from "@/lib/pricing";
 import { purgeOrderStorageFiles } from "@/lib/storage-service";
 
@@ -108,6 +113,16 @@ const DEFAULT_PRINT_CONFIG: PrintConfiguration = {
 const OrderStoreContext = createContext<OrderStoreContextType | undefined>(undefined);
 
 export function OrderStoreProvider({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(() => auth?.currentUser?.uid || null);
+
+  useEffect(() => {
+    if (!auth) return;
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseUid(fbUser?.uid || null);
+    });
+    return () => unsub();
+  }, []);
   const [orders, setOrders] = useState<PrintOrder[]>(() => {
     if (typeof window !== "undefined") {
       try {
@@ -206,31 +221,43 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
 
   // Real-time Cloud Firestore synchronization & Cross-tab local sync
   useEffect(() => {
-    getAllOrdersFromDB().then((dbOrders) => {
-      if (dbOrders && dbOrders.length > 0) {
-        setOrders((prev) => {
-          const map = new Map<string, PrintOrder>();
-          prev.forEach((o) => map.set(o.id, o));
-          dbOrders.forEach((o) => map.set(o.id, o));
-          return Array.from(map.values()).sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
-        });
-      }
-    });
+    let cancelled = false;
+    const mergeOrders = (incoming: PrintOrder[]) => {
+      if (!incoming || incoming.length === 0 || cancelled) return;
+      setOrders((prev) => {
+        const map = new Map<string, PrintOrder>();
+        prev.forEach((o) => map.set(o.id, o));
+        incoming.forEach((o) => map.set(o.id, o));
+        return Array.from(map.values()).sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      });
+    };
 
-    const unsubscribe = subscribeToAllOrders((dbOrders) => {
-      if (dbOrders && dbOrders.length > 0) {
-        setOrders((prev) => {
-          const map = new Map<string, PrintOrder>();
-          prev.forEach((o) => map.set(o.id, o));
-          dbOrders.forEach((o) => map.set(o.id, o));
-          return Array.from(map.values()).sort(
-            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
-        });
+    let unsubscribe = () => {};
+
+    if (user && user.role === "ADMIN" && firebaseUid === user.id) {
+      getAllOrdersFromDB().then(mergeOrders);
+      unsubscribe = subscribeToAllOrders(mergeOrders);
+    } else if (user && user.role === "PRINT_CENTER_OWNER" && user.printCenterId) {
+      const shopId = user.printCenterId;
+      // Authoritative Clerk-authenticated API fetch
+      fetch(`/api/orders?shopId=${encodeURIComponent(shopId)}`)
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data = await res.json();
+          if (Array.isArray(data?.orders)) {
+            mergeOrders(data.orders);
+          }
+        })
+        .catch(() => {});
+
+      // Scoped Firestore realtime listener only once Firebase custom auth is active
+      if (firebaseUid === user.id) {
+        getOrdersForShopFromDB(shopId).then(mergeOrders);
+        unsubscribe = subscribeToShopOrders(shopId, mergeOrders);
       }
-    });
+    }
 
     // Cross-tab real-time synchronization via storage event
     const handleStorageChange = (e: StorageEvent) => {
@@ -238,14 +265,7 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         try {
           const parsed = JSON.parse(e.newValue);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            setOrders((prev) => {
-              const map = new Map<string, PrintOrder>();
-              prev.forEach((o) => map.set(o.id, o));
-              parsed.forEach((o) => map.set(o.id, o));
-              return Array.from(map.values()).sort(
-                (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-              );
-            });
+            mergeOrders(parsed);
           }
         } catch {}
       }
@@ -262,10 +282,11 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
     window.addEventListener("storage", handleStorageChange);
 
     return () => {
+      cancelled = true;
       unsubscribe();
       window.removeEventListener("storage", handleStorageChange);
     };
-  }, []);
+  }, [user, firebaseUid]);
 
   // ── Orders ──
   const getOrderById = useCallback((id: string) => orders.find((o) => o.id === id), [orders]);
@@ -379,10 +400,48 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         localStorage.setItem("printflow_order_items", JSON.stringify([...newItems, ...existingItems]));
       } catch {}
 
-      // Persist to Cloud Firestore database
-      saveOrderToDB(newOrder, newItems).catch((err) =>
-        console.error("Firestore order persistence error:", err)
-      );
+      // Persist to Cloud Firestore via authoritative server API route
+      fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shopId: newOrder.printCenterId,
+          customerId: newOrder.customerId,
+          customerName: newOrder.customerName,
+          customerPhone: newOrder.customerPhone,
+          customerNotes: newOrder.customerNotes,
+          paymentMethod: newOrder.paymentMethod,
+          files: newOrder.files || [],
+          printSettings: newOrder.printSettings || {
+            paperSize: items[0]?.paperSize || "A4",
+            colorMode: items[0]?.colorMode || "BW",
+            sides: items[0]?.sides || "SINGLE",
+            copies: items[0]?.copies || 1,
+          },
+          services: items[0]?.services || [],
+          deliveryFee: newOrder.deliveryFee || 0,
+        }),
+      })
+        .then(async (res) => {
+          if (res.ok) {
+            const data = await res.json();
+            if (data.trackingToken && typeof window !== "undefined") {
+              try {
+                const tokenMap = JSON.parse(localStorage.getItem("printflow_tracking_tokens") || "{}");
+                tokenMap[data.order.orderNumber] = data.trackingToken;
+                tokenMap[data.order.id] = data.trackingToken;
+                localStorage.setItem("printflow_tracking_tokens", JSON.stringify(tokenMap));
+              } catch {}
+            }
+          } else {
+            // Fallback to client DB service in dev mode
+            saveOrderToDB(newOrder, newItems).catch(() => {});
+          }
+        })
+        .catch((err) => {
+          console.warn("Server order creation network error, saving via local DB sync:", err);
+          saveOrderToDB(newOrder, newItems).catch(() => {});
+        });
 
       // Create notification for customer
       const notif: Notification = {
@@ -478,13 +537,28 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         )
       );
 
-      // Persist to Cloud Firestore database
-      updateOrderStatusInDB(orderId, newStatus, {
-        pickupCode: updates.pickupCode || order.pickupCode,
-        retentionPolicy: documentRetentionPolicy,
-      }).catch((err) =>
-        console.error("Firestore order status update error:", err)
-      );
+      // Persist to Cloud Firestore via authoritative server API route
+      fetch(`/api/orders/${orderId}/status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ newStatus }),
+      })
+        .then((res) => {
+          if (!res.ok) {
+            // Fallback to client DB service in dev mode
+            updateOrderStatusInDB(orderId, newStatus, {
+              pickupCode: updates.pickupCode || order.pickupCode,
+              retentionPolicy: documentRetentionPolicy,
+            }).catch(() => {});
+          }
+        })
+        .catch((err) => {
+          console.warn("Server status update error, falling back to local DB sync:", err);
+          updateOrderStatusInDB(orderId, newStatus, {
+            pickupCode: updates.pickupCode || order.pickupCode,
+            retentionPolicy: documentRetentionPolicy,
+          }).catch(() => {});
+        });
 
       if (documentRetentionPolicy === "immediate" && (newStatus === "COMPLETED" || newStatus === "COLLECTED" || newStatus === "CANCELLED")) {
         setOrderItems((prev) =>
@@ -586,10 +660,27 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         prev.map((o) => (o.id === orderId ? { ...o, ...updates } : o))
       );
 
-      // Persist to Cloud Firestore database
-      updateOrderPaymentStatusInDB(orderId, paymentStatus, details).catch((err) =>
-        console.error("Firestore payment status update error:", err)
-      );
+      // Persist to Cloud Firestore via authoritative server API route
+      fetch(`/api/orders/${orderId}/verify-payment`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paymentStatus,
+          upiRefNumber: details?.upiRefNumber,
+          upiApp: details?.upiApp,
+          advanceToStatus: details?.advanceToStatus,
+        }),
+      })
+        .then((res) => {
+          if (!res.ok) {
+            // Fallback to client DB service in dev mode
+            updateOrderPaymentStatusInDB(orderId, paymentStatus, details).catch(() => {});
+          }
+        })
+        .catch((err) => {
+          console.warn("Server payment verification error, falling back to local DB sync:", err);
+          updateOrderPaymentStatusInDB(orderId, paymentStatus, details).catch(() => {});
+        });
 
       if (paymentStatus === "PAID") {
         const notif: Notification = {

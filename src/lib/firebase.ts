@@ -1,6 +1,7 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { getAnalytics, isSupported, Analytics } from "firebase/analytics";
 import { getFirestore } from "firebase/firestore";
+import { getAuth, type Auth } from "firebase/auth";
 import { getStorage } from "firebase/storage";
 
 const firebaseConfig = {
@@ -16,8 +17,9 @@ const firebaseConfig = {
 // Initialize Firebase (safely reuse existing instance on Next.js fast-refresh / re-renders)
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-// Initialize Cloud Firestore and Cloud Storage
+// Initialize Cloud Firestore, Auth, and Cloud Storage
 export const db = getFirestore(app);
+export const auth: Auth | null = typeof window !== "undefined" ? getAuth(app) : null;
 export const storage = getStorage(app);
 
 // Initialize Analytics conditionally (only supported in browser environments)

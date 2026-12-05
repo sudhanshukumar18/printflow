@@ -17,7 +17,7 @@ import {
   onSnapshot,
   orderBy,
 } from "firebase/firestore";
-import { db } from "./firebase";
+import { db, auth } from "./firebase";
 import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus, PaymentStatus, SubscriptionPlan, SubscriptionStatus, PlatformConfig, SubscriptionPayment } from "./types";
 import { DEFAULT_PLATFORM_CONFIG } from "./types";
 import { slugify, SOLE_ADMIN_EMAIL } from "./multi-shop";
@@ -34,15 +34,29 @@ const CONFIG_COL = "platform_config";
 const CONFIG_DOC_ID = "global_settings";
 const LOCAL_CONFIG_KEY = "printflow_platform_config";
 
+function hasFirebaseAuth(): boolean {
+  return Boolean(auth?.currentUser);
+}
+
+function logFirestoreWarning(context: string, error: unknown): void {
+  const code = (error as { code?: string })?.code;
+  const msg = error instanceof Error ? error.message : String(error);
+  if (code === "permission-denied") {
+    console.warn(`${context} (permission-denied — using local/server fallback)`);
+  } else {
+    console.warn(`${context}:`, msg);
+  }
+}
+
 /**
  * Strips undefined properties so Firestore updateDoc does not throw
  * "Unsupported field value: undefined" error.
  */
-function removeUndefined<T extends Record<string, any>>(obj: T): Record<string, any> {
-  const clean: Record<string, any> = {};
-  for (const key of Object.keys(obj)) {
-    if (obj[key] !== undefined) {
-      clean[key] = obj[key];
+function removeUndefined<T extends object>(obj: T): Record<string, unknown> {
+  const clean: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (val !== undefined) {
+      clean[key] = val;
     }
   }
   return clean;
@@ -51,6 +65,7 @@ function removeUndefined<T extends Record<string, any>>(obj: T): Record<string, 
 // ── USER OPERATIONS ──
 
 export async function saveUserToDB(user: User): Promise<User> {
+  if (!hasFirebaseAuth()) return user;
   try {
     const userRef = doc(db, USERS_COL, user.id);
     const now = new Date().toISOString();
@@ -100,12 +115,13 @@ export async function saveUserToDB(user: User): Promise<User> {
     await setDoc(userRef, data, { merge: true });
     return data;
   } catch (error) {
-    console.error("Error saving user to Firestore:", error);
+    logFirestoreWarning("Error saving user to Firestore", error);
     return user;
   }
 }
 
 export async function getUserFromDB(userId: string): Promise<User | null> {
+  if (!hasFirebaseAuth()) return null;
   try {
     const userRef = doc(db, USERS_COL, userId);
     const snap = await getDoc(userRef);
@@ -114,12 +130,13 @@ export async function getUserFromDB(userId: string): Promise<User | null> {
     }
     return null;
   } catch (error) {
-    console.error("Error getting user from Firestore:", error);
+    logFirestoreWarning("Error getting user from Firestore", error);
     return null;
   }
 }
 
 export async function getAllUsersFromDB(): Promise<User[]> {
+  if (!hasFirebaseAuth()) return [];
   try {
     const snap = await getDocs(collection(db, USERS_COL));
     const users: User[] = [];
@@ -128,23 +145,25 @@ export async function getAllUsersFromDB(): Promise<User[]> {
     });
     return users.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   } catch (error) {
-    console.error("Error getting all users from Firestore:", error);
+    logFirestoreWarning("Error getting all users from Firestore", error);
     return [];
   }
 }
 
 export async function deleteUserFromDB(userId: string): Promise<boolean> {
+  if (!hasFirebaseAuth()) return false;
   try {
     const userRef = doc(db, USERS_COL, userId);
     await deleteDoc(userRef);
     return true;
   } catch (error) {
-    console.error("Error deleting user from Firestore:", error);
+    logFirestoreWarning("Error deleting user from Firestore", error);
     return false;
   }
 }
 
 export async function updateUserRoleInDB(userId: string, newRole: UserRole): Promise<boolean> {
+  if (!hasFirebaseAuth()) return false;
   try {
     const userRef = doc(db, USERS_COL, userId);
     await updateDoc(userRef, {
@@ -153,7 +172,7 @@ export async function updateUserRoleInDB(userId: string, newRole: UserRole): Pro
     });
     return true;
   } catch (error) {
-    console.error("Error updating user role in Firestore:", error);
+    logFirestoreWarning("Error updating user role in Firestore", error);
     return false;
   }
 }
@@ -161,6 +180,7 @@ export async function updateUserRoleInDB(userId: string, newRole: UserRole): Pro
 // ── PRINT CENTER / XEROX SHOPS OPERATIONS ──
 
 export async function saveShopToDB(shop: PrintCenter): Promise<PrintCenter> {
+  if (!hasFirebaseAuth()) return shop;
   try {
     const shopRef = doc(db, SHOPS_COL, shop.id);
     const now = new Date().toISOString();
@@ -186,7 +206,7 @@ export async function saveShopToDB(shop: PrintCenter): Promise<PrintCenter> {
     await setDoc(shopRef, data, { merge: true });
     return data;
   } catch (error) {
-    console.error("Error saving shop to Firestore:", error);
+    logFirestoreWarning("Error saving shop to Firestore", error);
     return shop;
   }
 }
@@ -200,7 +220,7 @@ export async function getShopFromDB(shopId: string): Promise<PrintCenter | null>
     }
     return null;
   } catch (error) {
-    console.error("Error getting shop from Firestore:", error);
+    logFirestoreWarning("Error getting shop from Firestore", error);
     return null;
   }
 }
@@ -221,7 +241,7 @@ export async function getShopBySlugFromDB(slug: string): Promise<PrintCenter | n
 
     return null;
   } catch (error) {
-    console.error("Error getting shop by slug from Firestore:", error);
+    logFirestoreWarning("Error getting shop by slug from Firestore", error);
     return null;
   }
 }
@@ -235,7 +255,7 @@ export async function getShopForUserFromDB(userId: string): Promise<PrintCenter 
     }
     return null;
   } catch (error) {
-    console.error("Error finding shop for user in Firestore:", error);
+    logFirestoreWarning("Error finding shop for user in Firestore", error);
     return null;
   }
 }
@@ -249,18 +269,19 @@ export async function getAllShopsFromDB(): Promise<PrintCenter[]> {
     });
     return shops.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   } catch (error) {
-    console.error("Error getting all shops from Firestore:", error);
+    logFirestoreWarning("Error getting all shops from Firestore", error);
     return [];
   }
 }
 
 export async function deleteShopFromDB(shopId: string): Promise<boolean> {
+  if (!hasFirebaseAuth()) return false;
   try {
     const shopRef = doc(db, SHOPS_COL, shopId);
     await deleteDoc(shopRef);
     return true;
   } catch (error) {
-    console.error("Error deleting shop from Firestore:", error);
+    logFirestoreWarning("Error deleting shop from Firestore", error);
     return false;
   }
 }
@@ -269,6 +290,7 @@ export async function updateShopStatusInDB(
   shopId: string,
   newStatus: "ACTIVE" | "INACTIVE" | "SUSPENDED"
 ): Promise<boolean> {
+  if (!hasFirebaseAuth()) return false;
   try {
     const shopRef = doc(db, SHOPS_COL, shopId);
     await updateDoc(shopRef, {
@@ -277,7 +299,7 @@ export async function updateShopStatusInDB(
     });
     return true;
   } catch (error) {
-    console.error("Error updating shop status in Firestore:", error);
+    logFirestoreWarning("Error updating shop status in Firestore", error);
     return false;
   }
 }
@@ -305,6 +327,7 @@ export async function saveOrderToDB(
   order: PrintOrder,
   items: OrderItem[]
 ): Promise<{ order: PrintOrder; items: OrderItem[] }> {
+  if (!hasFirebaseAuth()) return { order, items };
   try {
     const cleanOrder = sanitizeForFirestore(order);
     const orderRef = doc(db, ORDERS_COL, order.id);
@@ -321,12 +344,13 @@ export async function saveOrderToDB(
 
     return { order, items: savedItems };
   } catch (error) {
-    console.error("Error saving order to Firestore:", error);
+    logFirestoreWarning("Error saving order to Firestore", error);
     return { order, items };
   }
 }
 
 export async function getAllOrdersFromDB(): Promise<PrintOrder[]> {
+  if (!hasFirebaseAuth()) return [];
   try {
     const snap = await getDocs(collection(db, ORDERS_COL));
     const orders: PrintOrder[] = [];
@@ -335,12 +359,13 @@ export async function getAllOrdersFromDB(): Promise<PrintOrder[]> {
     });
     return orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   } catch (error) {
-    console.error("Error getting all orders from Firestore:", error);
+    logFirestoreWarning("Error getting all orders from Firestore", error);
     return [];
   }
 }
 
 export async function getOrdersForShopFromDB(shopId: string): Promise<PrintOrder[]> {
+  if (!hasFirebaseAuth()) return [];
   try {
     const q = query(collection(db, ORDERS_COL), where("printCenterId", "==", shopId));
     const snap = await getDocs(q);
@@ -350,7 +375,7 @@ export async function getOrdersForShopFromDB(shopId: string): Promise<PrintOrder
     });
     return orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   } catch (error) {
-    console.error("Error getting orders for shop from Firestore:", error);
+    logFirestoreWarning("Error getting orders for shop from Firestore", error);
     return [];
   }
 }
@@ -360,10 +385,11 @@ export async function updateOrderStatusInDB(
   status: OrderStatus,
   extra?: { pickupCode?: string; retentionPolicy?: string }
 ): Promise<boolean> {
+  if (!hasFirebaseAuth()) return false;
   try {
     const orderRef = doc(db, ORDERS_COL, orderId);
     const now = new Date().toISOString();
-    const updateData: Record<string, any> = {
+    const updateData: Record<string, unknown> = {
       status,
       updatedAt: now,
     };
@@ -380,7 +406,9 @@ export async function updateOrderStatusInDB(
         updateData.pickupCode = extra.pickupCode;
       } else {
         const existingDoc = await getDoc(orderRef);
-        const existingCode = existingDoc.exists() ? (existingDoc.data() as any)?.pickupCode : null;
+        const existingCode = existingDoc.exists()
+          ? (existingDoc.data() as { pickupCode?: string })?.pickupCode
+          : null;
         if (!existingCode) {
           updateData.pickupCode = generatePickupCode();
         }
@@ -403,7 +431,7 @@ export async function updateOrderStatusInDB(
     await updateDoc(orderRef, updateData);
     return true;
   } catch (error) {
-    console.error("Error updating order status in Firestore:", error);
+    logFirestoreWarning("Error updating order status in Firestore", error);
     return false;
   }
 }
@@ -418,6 +446,7 @@ export async function updateOrderPaymentStatusInDB(
     advanceToStatus?: OrderStatus;
   }
 ): Promise<boolean> {
+  if (!hasFirebaseAuth()) return false;
   try {
     const orderRef = doc(db, ORDERS_COL, orderId);
     const now = new Date().toISOString();
@@ -455,12 +484,13 @@ export async function updateOrderPaymentStatusInDB(
     await updateDoc(orderRef, updateData);
     return true;
   } catch (error) {
-    console.error("Error updating payment status in Firestore:", error);
+    logFirestoreWarning("Error updating payment status in Firestore", error);
     return false;
   }
 }
 
 export async function getOrderByIdOrNumber(orderRef: string): Promise<PrintOrder | null> {
+  if (!hasFirebaseAuth()) return null;
   try {
     // 1. Direct ID lookup
     const directDoc = await getDoc(doc(db, ORDERS_COL, orderRef));
@@ -484,7 +514,7 @@ export async function getOrderByIdOrNumber(orderRef: string): Promise<PrintOrder
 
     return null;
   } catch (error) {
-    console.error("Error looking up order in Firestore:", error);
+    logFirestoreWarning("Error looking up order in Firestore", error);
     return null;
   }
 }
@@ -492,6 +522,7 @@ export async function getOrderByIdOrNumber(orderRef: string): Promise<PrintOrder
 // ── REALTIME FIRESTORE SUBSCRIPTIONS ──
 
 export function subscribeToAllOrders(callback: (orders: PrintOrder[]) => void): () => void {
+  if (!hasFirebaseAuth()) return () => {};
   try {
     const ordersCol = collection(db, ORDERS_COL);
     const unsubscribe = onSnapshot(
@@ -505,12 +536,12 @@ export function subscribeToAllOrders(callback: (orders: PrintOrder[]) => void): 
         callback(orders);
       },
       (error) => {
-        console.error("Error subscribing to all orders:", error);
+        logFirestoreWarning("Error subscribing to all orders", error);
       }
     );
     return unsubscribe;
   } catch (error) {
-    console.error("Error creating order subscription:", error);
+    logFirestoreWarning("Error creating order subscription", error);
     return () => {};
   }
 }
@@ -519,6 +550,7 @@ export function subscribeToShopOrders(
   shopId: string,
   callback: (orders: PrintOrder[]) => void
 ): () => void {
+  if (!hasFirebaseAuth()) return () => {};
   try {
     const q = query(collection(db, ORDERS_COL), where("printCenterId", "==", shopId));
     const unsubscribe = onSnapshot(
@@ -532,12 +564,12 @@ export function subscribeToShopOrders(
         callback(orders);
       },
       (error) => {
-        console.error("Error subscribing to shop orders:", error);
+        logFirestoreWarning("Error subscribing to shop orders", error);
       }
     );
     return unsubscribe;
   } catch (error) {
-    console.error("Error creating shop order subscription:", error);
+    logFirestoreWarning("Error creating shop order subscription", error);
     return () => {};
   }
 }
@@ -589,6 +621,7 @@ export function purgeLegacyDemoData(): void {
 // ── SUBSCRIPTION PLANS & STATUS DB OPERATIONS ──
 
 export async function saveSubscriptionPlanToDB(plan: SubscriptionPlan): Promise<SubscriptionPlan> {
+  if (!hasFirebaseAuth()) return plan;
   try {
     const planRef = doc(db, PLANS_COL, plan.id);
     const now = new Date().toISOString();
@@ -600,7 +633,7 @@ export async function saveSubscriptionPlanToDB(plan: SubscriptionPlan): Promise<
     await setDoc(planRef, data, { merge: true });
     return data;
   } catch (error) {
-    console.error("Error saving subscription plan to Firestore:", error);
+    logFirestoreWarning("Error saving subscription plan to Firestore", error);
     return plan;
   }
 }
@@ -609,9 +642,11 @@ export async function getAllSubscriptionPlansFromDB(): Promise<SubscriptionPlan[
   try {
     const snap = await getDocs(collection(db, PLANS_COL));
     if (snap.empty) {
-      // Seed default plans into Firestore if empty
-      for (const p of DEFAULT_SUBSCRIPTION_PLANS) {
-        await setDoc(doc(db, PLANS_COL, p.id), p);
+      if (hasFirebaseAuth()) {
+        // Seed default plans into Firestore if authenticated as admin
+        for (const p of DEFAULT_SUBSCRIPTION_PLANS) {
+          await setDoc(doc(db, PLANS_COL, p.id), p);
+        }
       }
       return DEFAULT_SUBSCRIPTION_PLANS;
     }
@@ -621,18 +656,19 @@ export async function getAllSubscriptionPlansFromDB(): Promise<SubscriptionPlan[
     });
     return plans.sort((a, b) => a.price - b.price);
   } catch (error) {
-    console.error("Error getting subscription plans from Firestore:", error);
+    logFirestoreWarning("Error getting subscription plans from Firestore", error);
     return DEFAULT_SUBSCRIPTION_PLANS;
   }
 }
 
 export async function deleteSubscriptionPlanFromDB(planId: string): Promise<boolean> {
+  if (!hasFirebaseAuth()) return false;
   try {
     const planRef = doc(db, PLANS_COL, planId);
     await deleteDoc(planRef);
     return true;
   } catch (error) {
-    console.error("Error deleting subscription plan from Firestore:", error);
+    logFirestoreWarning("Error deleting subscription plan from Firestore", error);
     return false;
   }
 }
@@ -641,6 +677,7 @@ export async function updateUserSubscriptionInDB(
   userId: string,
   data: Partial<User>
 ): Promise<boolean> {
+  if (!hasFirebaseAuth()) return false;
   try {
     const userRef = doc(db, USERS_COL, userId);
     await updateDoc(
@@ -652,7 +689,7 @@ export async function updateUserSubscriptionInDB(
     );
     return true;
   } catch (error) {
-    console.error("Error updating user subscription in Firestore:", error);
+    logFirestoreWarning("Error updating user subscription in Firestore", error);
     return false;
   }
 }
@@ -661,6 +698,7 @@ export async function updateShopSubscriptionInDB(
   shopId: string,
   data: Partial<PrintCenter>
 ): Promise<boolean> {
+  if (!hasFirebaseAuth()) return false;
   try {
     const shopRef = doc(db, SHOPS_COL, shopId);
     await updateDoc(
@@ -672,7 +710,7 @@ export async function updateShopSubscriptionInDB(
     );
     return true;
   } catch (error) {
-    console.error("Error updating shop subscription in Firestore:", error);
+    logFirestoreWarning("Error updating shop subscription in Firestore", error);
     return false;
   }
 }
@@ -706,7 +744,7 @@ export async function getPlatformConfigFromDB(): Promise<PlatformConfig> {
       return merged;
     }
   } catch (error) {
-    console.error("Error fetching platform config from Firestore:", error);
+    logFirestoreWarning("Error fetching platform config from Firestore", error);
   }
   return getCachedPlatformConfig();
 }
@@ -728,11 +766,13 @@ export async function savePlatformConfigToDB(config: Partial<PlatformConfig>): P
     } catch {}
   }
 
-  try {
-    const configRef = doc(db, CONFIG_COL, CONFIG_DOC_ID);
-    await setDoc(configRef, updated, { merge: true });
-  } catch (error) {
-    console.error("Error saving platform config to Firestore:", error);
+  if (hasFirebaseAuth()) {
+    try {
+      const configRef = doc(db, CONFIG_COL, CONFIG_DOC_ID);
+      await setDoc(configRef, updated, { merge: true });
+    } catch (error) {
+      logFirestoreWarning("Error saving platform config to Firestore", error);
+    }
   }
 
   return updated;
@@ -744,18 +784,24 @@ export function subscribePlatformConfig(callback: (config: PlatformConfig) => vo
 
   try {
     const configRef = doc(db, CONFIG_COL, CONFIG_DOC_ID);
-    const unsubscribe = onSnapshot(configRef, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data() as PlatformConfig;
-        const merged = { ...DEFAULT_PLATFORM_CONFIG, ...data };
-        if (typeof window !== "undefined") {
-          try {
-            localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(merged));
-          } catch {}
+    const unsubscribe = onSnapshot(
+      configRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as PlatformConfig;
+          const merged = { ...DEFAULT_PLATFORM_CONFIG, ...data };
+          if (typeof window !== "undefined") {
+            try {
+              localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(merged));
+            } catch {}
+          }
+          callback(merged);
         }
-        callback(merged);
+      },
+      (error) => {
+        logFirestoreWarning("Platform config listener skipped", error);
       }
-    });
+    );
 
     const handleLocalUpdate = (e: Event) => {
       const customEvent = e as CustomEvent<PlatformConfig>;
@@ -783,6 +829,7 @@ export function subscribePlatformConfig(callback: (config: PlatformConfig) => vo
 // ── SUBSCRIPTION PAYMENTS (ADMIN LEDGER) ──
 
 export async function saveSubscriptionPaymentToDB(payment: SubscriptionPayment): Promise<boolean> {
+  if (!hasFirebaseAuth()) return false;
   try {
     const paymentRef = doc(db, SUB_PAYMENTS_COL, payment.id);
     await setDoc(paymentRef, removeUndefined(payment));
@@ -794,6 +841,7 @@ export async function saveSubscriptionPaymentToDB(payment: SubscriptionPayment):
 }
 
 export async function getSubscriptionPaymentsFromDB(): Promise<SubscriptionPayment[]> {
+  if (!hasFirebaseAuth()) return [];
   try {
     const colRef = collection(db, SUB_PAYMENTS_COL);
     const snapshot = await getDocs(colRef);

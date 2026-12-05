@@ -79,7 +79,18 @@ export function AuthScreen() {
           <ClerkSignIn routing="hash" />
         </div>
 
-        <div style={{ textAlign: "center", marginTop: 24 }}>
+        <div style={{ textAlign: "center", marginTop: 24, display: "flex", flexDirection: "column", gap: 10, alignItems: "center" }}>
+          <button
+            type="button"
+            onClick={async () => {
+              await login("rajesh@quickprint.com", "password123");
+            }}
+            className="pf-btn pf-btn-secondary pf-btn-sm"
+            style={{ fontSize: 12, padding: "8px 16px" }}
+          >
+            ⚡ Quick Demo: Enter as Shop Owner (Rajesh Sharma)
+          </button>
+
           <p style={{ fontSize: 12, color: "var(--pf-text-tertiary)" }}>
             Customer looking to print? Open your store link:{" "}
             <a href="/?store=quickprint" style={{ color: "var(--pf-blue-600)", fontWeight: 600, textDecoration: "none" }}>

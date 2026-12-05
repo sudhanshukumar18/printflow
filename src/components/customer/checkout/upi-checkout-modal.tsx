@@ -23,6 +23,7 @@ import {
   Lock,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
+import { generateQrDataUrl } from "@/lib/qr-service";
 
 interface UpiCheckoutModalProps {
   isOpen: boolean;
@@ -69,8 +70,18 @@ export function UpiCheckoutModal({
     2
   )}&cu=INR&tn=${encodeURIComponent(`Order ${orderNumber}`)}`;
 
-  // Dynamic QR Image URL
-  const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=8&data=${encodeURIComponent(
+  // Dynamic QR Image URL (Local offline high-speed generation with fallback)
+  const [localQrCodeUrl, setLocalQrCodeUrl] = useState<string>("");
+
+  useEffect(() => {
+    if (upiIntentUrl) {
+      generateQrDataUrl(upiIntentUrl, { width: 300, margin: 1 }).then((url) => {
+        if (url) setLocalQrCodeUrl(url);
+      });
+    }
+  }, [upiIntentUrl]);
+
+  const qrCodeUrl = localQrCodeUrl || `https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=8&data=${encodeURIComponent(
     upiIntentUrl
   )}`;
 

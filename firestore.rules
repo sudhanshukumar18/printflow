@@ -14,20 +14,15 @@ service cloud.firestore {
       );
     }
 
-    function isShopOwner(shopId) {
-      return isAuthenticated() && (
-        isAdmin() ||
-        request.auth.uid == shopId ||
-        request.auth.token.shopId == shopId ||
-        request.auth.token.role == 'PRINT_CENTER_OWNER'
-      );
-    }
-
     // ── Shops Registry ──
-    // Anyone can read shops and services; only owners/admins can update
+    // Public read for customer storefront; mutations restricted to authenticated owner or admin
     match /shops/{shopId} {
       allow read: if true;
-      allow create, update: if isAuthenticated();
+      allow create, update: if isAuthenticated() && (
+        isAdmin() ||
+        request.auth.uid == request.resource.data.ownerId ||
+        request.auth.uid == resource.data.ownerId
+      );
       allow delete: if isAdmin();
     }
 
@@ -38,29 +33,26 @@ service cloud.firestore {
     }
 
     // ── Orders ──
+    // All order mutations (creation, state transitions, payment verification) MUST go through server APIs via Admin SDK.
+    // Direct client writes are blocked.
     match /orders/{orderId} {
-      // Guest customers can submit orders, but they must start as SUBMITTED with unverified payment
-      allow create: if request.resource.data.status in ['SUBMITTED', 'ORDER_RECEIVED']
-                    && request.resource.data.paymentStatus in ['PENDING', 'PAY_AT_COUNTER'];
+      // Direct mutations completely blocked on client
+      allow create, update, delete: if false;
 
-      // Read access:
-      // 1. Authenticated shop owner / admin
-      // 2. Customer who created it or provides a matching trackingTokenHash
-      allow read: if isAuthenticated() || resource.data.trackingTokenHash != null;
-
-      // Status transitions & payment verification:
-      // STRICTLY restricted to authorized shop owners. Customers cannot verify their own payment or change order status.
-      allow update: if isAuthenticated();
-
-      // Deletion of orders is blocked to preserve accounting and business history
-      allow delete: if isAdmin();
+      // Realtime read access for authenticated shop owner or platform admin:
+      // Verifies either via token shopId or document lookup on the shop's ownerId.
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        resource.data.printCenterId == request.auth.token.shopId ||
+        get(/databases/$(database)/documents/shops/$(resource.data.printCenterId)).data.ownerId == request.auth.uid
+      );
     }
 
     // ── Order Items ──
+    // Order items are managed strictly on server via Admin SDK
     match /order_items/{itemId} {
-      allow create: if true;
-      allow read: if true;
-      allow update, delete: if isAuthenticated();
+      allow create, update, delete: if false;
+      allow read: if isAuthenticated();
     }
 
     // ── Users ──
@@ -76,7 +68,8 @@ service cloud.firestore {
     }
 
     match /subscription_payments/{paymentId} {
-      allow read, write: if isAuthenticated();
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
     }
   }
 }

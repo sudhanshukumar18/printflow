@@ -1,0 +1,66 @@
+import { NextResponse } from "next/server";
+import { getServerAuthContext } from "@/lib/server/auth";
+import { getAdminAuth, getAdminDb, isFirebaseAdminConfigured } from "@/lib/server/firebase-admin";
+
+export async function POST() {
+  try {
+    const authCtx = await getServerAuthContext();
+    if (!authCtx) {
+      return NextResponse.json({ error: "Unauthorized: Active Clerk session required" }, { status: 401 });
+    }
+
+    if (!isFirebaseAdminConfigured) {
+      return NextResponse.json({
+        success: false,
+        message: "Firebase Admin is not configured with a valid private key. Using direct server operations.",
+      });
+    }
+
+    const adminAuth = getAdminAuth();
+    if (!adminAuth) {
+      return NextResponse.json(
+        { error: "Firebase Admin Auth service unavailable" },
+        { status: 503 }
+      );
+    }
+
+    // Resolve user's owned shopId for Firestore security rule claims
+    let shopId = `center_${authCtx.userId.replace(/[^a-zA-Z0-9]/g, "_")}`;
+    const adminDb = getAdminDb();
+    if (adminDb) {
+      try {
+        const shopSnap = await adminDb
+          .collection("shops")
+          .where("ownerId", "==", authCtx.userId)
+          .limit(1)
+          .get();
+        if (!shopSnap.empty) {
+          shopId = shopSnap.docs[0].id;
+        }
+      } catch {
+        // Fallback to deterministic shopId
+      }
+    }
+
+    // Role & shop claims
+    const claims: Record<string, string> = {
+      role: authCtx.isAdmin ? "ADMIN" : "PRINT_CENTER_OWNER",
+      email: authCtx.email,
+      shopId,
+    };
+
+    // Mint custom Firebase token tied strictly to verified Clerk userId
+    const customToken = await adminAuth.createCustomToken(authCtx.userId, claims);
+
+    return NextResponse.json({
+      success: true,
+      token: customToken,
+    });
+  } catch (err: unknown) {
+    console.error("[API /api/auth/firebase-token error]:", err);
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to mint Firebase custom token" },
+      { status: 500 }
+    );
+  }
+}

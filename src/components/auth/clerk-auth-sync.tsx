@@ -2,10 +2,12 @@
 
 import { useEffect } from "react";
 import { useUser } from "@clerk/nextjs";
+import { signInWithCustomToken, signOut } from "firebase/auth";
 import { useAuth } from "@/contexts/auth-context";
 import type { UserRole, User, PrintCenter } from "@/lib/types";
 import { saveUser, saveShop, getAllShops, getAllUsers, isUserAdmin, slugify } from "@/lib/multi-shop";
 import { saveUserToDB, saveShopToDB } from "@/lib/db-service";
+import { auth } from "@/lib/firebase";
 
 export function ClerkAuthSync() {
   const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
@@ -24,6 +26,7 @@ function ClerkAuthSyncInternal() {
 
   useEffect(() => {
     if (!isLoaded || !setExternalUser) return;
+    let cancelled = false;
 
     if (isSignedIn && clerkUser) {
       const email = clerkUser.primaryEmailAddress?.emailAddress || "";
@@ -60,6 +63,7 @@ function ClerkAuthSyncInternal() {
       trialExpiry.setDate(trialExpiry.getDate() + 7);
 
       let resolvedCenterId = existingShop ? existingShop.id : null;
+      let starterShopToSync: PrintCenter | null = null;
 
       // Auto-provision default starter shop for new shop owners without showing onboarding modal
       if (role === "PRINT_CENTER_OWNER" && !existingShop) {
@@ -86,7 +90,7 @@ function ClerkAuthSyncInternal() {
         };
 
         saveShop(starterShop);
-        saveShopToDB(starterShop).catch((err) => console.error("Firestore shop sync error:", err));
+        starterShopToSync = starterShop;
         resolvedCenterId = starterShop.id;
 
         try {
@@ -147,11 +151,36 @@ function ClerkAuthSyncInternal() {
         updatedAt: new Date().toISOString(),
       };
 
-      // Register or update in platform user registry (Firestore + local)
-      saveUserToDB(activeUser).catch((err) => console.error("Firestore user sync error:", err));
+      // Update local user state immediately
       saveUser(activeUser);
       setExternalUser(activeUser);
+
+      // Exchange Clerk session for Firebase custom token before syncing protected Firestore docs
+      (async () => {
+        try {
+          if (auth && auth.currentUser?.uid !== clerkUser.id) {
+            const res = await fetch("/api/auth/firebase-token", { method: "POST" });
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.success && data?.token && !cancelled) {
+                await signInWithCustomToken(auth, data.token);
+              }
+            }
+          }
+          if (!cancelled && auth?.currentUser?.uid === clerkUser.id) {
+            if (starterShopToSync) {
+              await saveShopToDB(starterShopToSync);
+            }
+            await saveUserToDB(activeUser);
+          }
+        } catch (err) {
+          console.warn("Firebase auth sync skipped:", err instanceof Error ? err.message : String(err));
+        }
+      })();
     } else if (isLoaded && !isSignedIn) {
+      if (auth?.currentUser) {
+        signOut(auth).catch(() => {});
+      }
       // If we are on customer link (?store= or ?shop=), preserve guest customer state
       const isCustomer = typeof window !== "undefined" && (
         window.location.search.includes("store=") ||
@@ -162,6 +191,10 @@ function ClerkAuthSyncInternal() {
         setExternalUser(null);
       }
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [isLoaded, isSignedIn, clerkUser, setExternalUser]);
 
   return null;

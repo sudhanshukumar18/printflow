@@ -15,16 +15,18 @@ service firebase.storage {
 
     // ── Order Uploaded Documents ──
     match /orders/{orderId}/{fileName} {
-      // Allow file upload up to 50MB limit
+      // Scoped upload: Size must be strictly under 50MB and matching allowed document/image MIME types
       allow write: if request.resource.size < 50 * 1024 * 1024
-                   && (request.resource.contentType.matches('application/.*') ||
+                   && (request.resource.contentType.matches('application/pdf') ||
+                       request.resource.contentType.matches('application/vnd.openxmlformats-officedocument.*') ||
+                       request.resource.contentType.matches('application/msword') ||
                        request.resource.contentType.matches('image/.*'));
 
-      // Files can be inspected by shop owner or admin
-      allow read: if true;
+      // Files can only be inspected by authenticated shop owner or admin, NEVER public
+      allow read: if isAuthenticated();
 
-      // File deletion: only allowed for retention cleanup by authorized owner or admin
-      allow delete: if isAuthenticated() || isAdmin();
+      // Direct client deletion is prohibited — handled via server retention cleanup process
+      allow delete: if false;
     }
 
     // ── Shop Assets & Standees ──
