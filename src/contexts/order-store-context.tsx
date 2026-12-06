@@ -117,6 +117,125 @@ const DEFAULT_PRINT_CONFIG: PrintConfiguration = {
   selectedPageCount: 0,
 };
 
+const STATUS_ORDER_RANK: Record<string, number> = {
+  SUBMITTED: 1,
+  ORDER_RECEIVED: 2,
+  PAYMENT_PENDING: 2,
+  ACCEPTED: 3,
+  PRINTING: 4,
+  QUALITY_CHECK: 5,
+  READY: 6,
+  COLLECTED: 7,
+  COMPLETED: 8,
+  REJECTED: 9,
+  CANCELLED: 9,
+};
+
+function mergeSingleOrder(existing: PrintOrder, incoming: PrintOrder): PrintOrder {
+  // Prefer authoritative server ID (`ord_...`) when reconciling client (`order_...`) + server records
+  const preferIncomingId = incoming.id.startsWith("ord_") && !existing.id.startsWith("ord_");
+  const primary = preferIncomingId ? incoming : existing;
+  const secondary = preferIncomingId ? existing : incoming;
+
+  const existingRank = STATUS_ORDER_RANK[existing.status] || 0;
+  const incomingRank = STATUS_ORDER_RANK[incoming.status] || 0;
+  const statusWinner = incomingRank >= existingRank ? incoming : existing;
+
+  const existingPaid = existing.paymentStatus === "PAID" || existing.paymentStatus === "PAID_AT_COUNTER";
+  const incomingPaid = incoming.paymentStatus === "PAID" || incoming.paymentStatus === "PAID_AT_COUNTER";
+  const paymentWinner = incomingPaid && !existingPaid ? incoming : existingPaid && !incomingPaid ? existing : primary;
+
+  const mergedFiles =
+    (primary.files && primary.files.length > 0 ? primary.files : secondary.files) || [];
+  const hydratedFiles = mergedFiles.map((f, idx) => {
+    const alt = secondary.files?.find((sf) => sf.fileId === f.fileId || sf.fileName === f.fileName) || secondary.files?.[idx];
+    return {
+      ...f,
+      fileUrl: f.fileUrl || alt?.fileUrl,
+      storagePath: f.storagePath || alt?.storagePath,
+    };
+  });
+
+  const resolvedTotal =
+    primary.totalAmount && primary.totalAmount > 0
+      ? primary.totalAmount
+      : secondary.totalAmount && secondary.totalAmount > 0
+        ? secondary.totalAmount
+        : 0;
+
+  return {
+    ...secondary,
+    ...primary,
+    id: primary.id,
+    status: statusWinner.status,
+    acceptedAt: statusWinner.acceptedAt || primary.acceptedAt || secondary.acceptedAt,
+    printingStartedAt: statusWinner.printingStartedAt || primary.printingStartedAt || secondary.printingStartedAt,
+    printingAt: statusWinner.printingAt || primary.printingAt || secondary.printingAt,
+    readyAt: statusWinner.readyAt || primary.readyAt || secondary.readyAt,
+    collectedAt: statusWinner.collectedAt || primary.collectedAt || secondary.collectedAt,
+    completedAt: statusWinner.completedAt || primary.completedAt || secondary.completedAt,
+    pickupCode: primary.pickupCode || secondary.pickupCode,
+    paymentStatus: paymentWinner.paymentStatus,
+    upiRefNumber: primary.upiRefNumber || secondary.upiRefNumber,
+    paymentVerifiedAt: paymentWinner.paymentVerifiedAt || primary.paymentVerifiedAt || secondary.paymentVerifiedAt,
+    payment: paymentWinner.payment || primary.payment || secondary.payment,
+    totalAmount: resolvedTotal,
+    subtotal: primary.subtotal || secondary.subtotal,
+    serviceTotal: primary.serviceTotal || secondary.serviceTotal,
+    pricing: (primary.pricing?.total || 0) > 0 ? primary.pricing : secondary.pricing,
+    files: hydratedFiles,
+  };
+}
+
+function ensureNonZeroOrderTotal(order: PrintOrder): PrintOrder {
+  if (order.totalAmount && order.totalAmount > 0) return order;
+  const pricingTotal = order.pricing?.total;
+  if (pricingTotal && pricingTotal > 0) {
+    return { ...order, totalAmount: pricingTotal };
+  }
+  const hasFiles = (order.files?.length || 0) > 0 || (order.totalPages || 0) > 0;
+  if (!hasFiles) return order;
+
+  const filePages =
+    order.files?.reduce((sum, f) => sum + Math.max(1, f.pageCount || 1), 0) ||
+    order.totalPages ||
+    1;
+  const calc = calculatePrice({
+    pages: Math.max(1, filePages),
+    copies: Math.max(1, order.printSettings?.copies || 1),
+    paperSize: order.printSettings?.paperSize || "A4",
+    colorMode: order.printSettings?.colorMode || "BW",
+    sides: order.printSettings?.sides || "SINGLE",
+    selectedServices: [],
+    deliveryFee: order.deliveryFee || 0,
+  });
+  return {
+    ...order,
+    totalAmount: Math.max(1, calc.total),
+    subtotal: order.subtotal || calc.printingSubtotal,
+    pricing: {
+      subtotal: calc.printingSubtotal,
+      serviceTotal: order.serviceTotal || calc.serviceTotal,
+      pageRate: calc.pageRate,
+      total: Math.max(1, calc.total),
+    },
+  };
+}
+
+function dedupeOrders(list: PrintOrder[]): PrintOrder[] {
+  const byKey = new Map<string, PrintOrder>();
+  for (const order of list) {
+    if (!order || !order.id) continue;
+    const key = (order.orderNumber || order.id).trim().toUpperCase();
+    const prev = byKey.get(key);
+    const merged = prev ? mergeSingleOrder(prev, order) : order;
+    byKey.set(key, ensureNonZeroOrderTotal(merged));
+  }
+  return Array.from(byKey.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
 const OrderStoreContext = createContext<OrderStoreContextType | undefined>(undefined);
 
 export function OrderStoreProvider({ children }: { children: React.ReactNode }) {
@@ -138,7 +257,7 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
           const parsed = JSON.parse(saved);
           // Purge any legacy demo orders
           if (Array.isArray(parsed) && !parsed.some((o: PrintOrder) => o.id === "order_001" || o.orderNumber === "PF1024")) {
-            return parsed;
+            return dedupeOrders(parsed);
           } else {
             localStorage.removeItem("printflow_orders");
           }
@@ -231,14 +350,7 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
     let cancelled = false;
     const mergeOrders = (incoming: PrintOrder[]) => {
       if (!incoming || incoming.length === 0 || cancelled) return;
-      setOrders((prev) => {
-        const map = new Map<string, PrintOrder>();
-        prev.forEach((o) => map.set(o.id, o));
-        incoming.forEach((o) => map.set(o.id, o));
-        return Array.from(map.values()).sort(
-          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        );
-      });
+      setOrders((prev) => dedupeOrders([...prev, ...incoming]));
     };
 
     let unsubscribe = () => {};
@@ -329,13 +441,13 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
       const trackingToken = options?.trackingToken || generateTrackingToken();
       const trackingTokenHash = hashTrackingToken(trackingToken);
 
-      // Independent pricing verification: recompute totals from items & specs
+      // Independent pricing verification: recompute totals from items & specs (or fallback to orderData.files)
       let verifiedSubtotal = 0;
       let verifiedServiceTotal = 0;
       items.forEach((item) => {
         const itemCalc = calculatePrice({
-          pages: item.pageCount || 1,
-          copies: item.copies || 1,
+          pages: Math.max(1, item.pageCount || 1),
+          copies: Math.max(1, item.copies || 1),
           paperSize: item.paperSize || "A4",
           colorMode: item.colorMode || "BW",
           sides: item.sides || "SINGLE",
@@ -344,16 +456,33 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         verifiedSubtotal += itemCalc.printingSubtotal;
         verifiedServiceTotal += itemCalc.serviceTotal;
       });
+      if (verifiedSubtotal === 0 && (orderData.files?.length || 0) > 0) {
+        const filePages = Math.max(
+          1,
+          orderData.files?.reduce((sum, f) => sum + Math.max(1, f.pageCount || 1), 0) || orderData.totalPages || 1
+        );
+        const fallbackCalc = calculatePrice({
+          pages: filePages,
+          copies: Math.max(1, orderData.printSettings?.copies || 1),
+          paperSize: orderData.printSettings?.paperSize || "A4",
+          colorMode: orderData.printSettings?.colorMode || "BW",
+          sides: orderData.printSettings?.sides || "SINGLE",
+          selectedServices: [],
+        });
+        verifiedSubtotal = fallbackCalc.printingSubtotal;
+      }
       const verifiedTotal = verifiedSubtotal + verifiedServiceTotal + (orderData.deliveryFee || 0);
-      const finalTotal = verifiedTotal > 0 ? verifiedTotal : (orderData.totalAmount || 0);
+      const rawOrderTotal = Number(orderData.totalAmount) || 0;
+      const finalTotal = rawOrderTotal > 0 ? Math.max(rawOrderTotal, verifiedTotal) : Math.max(1, verifiedTotal);
 
-      // Prevent duplicate order creation if submitted within 15 seconds
+      // Prevent duplicate order creation if same orderNumber or rapid duplicate submit
       const existingRecent = orders.find(
         (o) =>
           o.orderNumber === orderNumber ||
-          (o.customerPhone === orderData.customerPhone &&
-            Date.now() - new Date(o.createdAt).getTime() < 15000 &&
-            o.totalAmount === finalTotal)
+          (o.customerPhone &&
+            o.customerPhone === orderData.customerPhone &&
+            Date.now() - new Date(o.createdAt).getTime() < 20000 &&
+            o.files?.[0]?.fileName === orderData.files?.[0]?.fileName)
       );
       if (existingRecent) {
         return existingRecent;
@@ -403,14 +532,14 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         orderId: newOrder.id,
       }));
 
-      setOrders((prev) => [newOrder, ...prev]);
+      setOrders((prev) => dedupeOrders([newOrder, ...prev]));
       setOrderItems((prev) => [...newItems, ...prev]);
 
       // Save to localStorage immediately
       try {
         const existingRaw = localStorage.getItem("printflow_orders");
         const existing = existingRaw ? JSON.parse(existingRaw) : [];
-        const updated = [newOrder, ...existing.filter((o: PrintOrder) => o.id !== newOrder.id)];
+        const updated = dedupeOrders([newOrder, ...existing]);
         localStorage.setItem("printflow_orders", JSON.stringify(updated));
 
         const existingItemsRaw = localStorage.getItem("printflow_order_items");
@@ -445,6 +574,15 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
           .then(async (res) => {
             if (res.ok) {
               const data = await res.json();
+              if (data?.order) {
+                const reconciledServerOrder = mergeSingleOrder(newOrder, data.order as PrintOrder);
+                setOrders((prev) => dedupeOrders([reconciledServerOrder, ...prev]));
+                if (data.order.id && data.order.id !== newOrder.id) {
+                  setOrderItems((prev) =>
+                    prev.map((it) => (it.orderId === newOrder.id ? { ...it, orderId: data.order.id } : it))
+                  );
+                }
+              }
               if (data.trackingToken && typeof window !== "undefined") {
                 try {
                   const tokenMap = JSON.parse(localStorage.getItem("printflow_tracking_tokens") || "{}");

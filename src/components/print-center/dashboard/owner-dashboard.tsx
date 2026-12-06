@@ -3,8 +3,8 @@
 import React, { useState } from "react";
 import {
   Clock, Printer, IndianRupee,
-  Layers, ChevronRight, CheckCircle2,
-  HardDrive, Copy, QrCode, FileText, Banknote, Check
+  ChevronRight, CheckCircle2,
+  Copy, QrCode, FileText, Banknote, Check
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
@@ -618,62 +618,6 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
             })}
           </div>
         )}
-      </div>
-
-      {/* Machine & Hardware Status */}
-      <div>
-        <div className="pf-section-title" style={{ fontSize: 14, fontWeight: 700, marginBottom: 14 }}>
-          Hardware & Station Status
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 20 }}>
-          <div className="pf-glass" style={{ padding: "22px 24px", borderRadius: 16 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <HardDrive size={20} color="var(--pf-blue-600)" />
-                <span style={{ fontWeight: 700, fontSize: 15 }}>LaserJet Enterprise (B&W)</span>
-              </div>
-              <span className="pf-badge pf-badge-green" style={{ fontSize: 12 }}>Online</span>
-            </div>
-            <div style={{ fontSize: 13, color: "var(--pf-text-secondary)", marginBottom: 10 }}>
-              Paper Tray 1 (A4): 85% • Black Toner: 92%
-            </div>
-            <div className="pf-progress" style={{ height: 7, borderRadius: 6 }}>
-              <div className="pf-progress-bar" style={{ width: "92%" }} />
-            </div>
-          </div>
-
-          <div className="pf-glass" style={{ padding: "22px 24px", borderRadius: 16 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <HardDrive size={20} color="var(--pf-aqua-500)" />
-                <span style={{ fontWeight: 700, fontSize: 15 }}>Canon Color Pro (A4/A3)</span>
-              </div>
-              <span className="pf-badge pf-badge-green" style={{ fontSize: 12 }}>Online</span>
-            </div>
-            <div style={{ fontSize: 13, color: "var(--pf-text-secondary)", marginBottom: 10 }}>
-              Paper Tray 2 (A3): 60% • CMYK Cartridges: 74%
-            </div>
-            <div className="pf-progress" style={{ height: 7, borderRadius: 6 }}>
-              <div className="pf-progress-bar" style={{ width: "74%" }} />
-            </div>
-          </div>
-
-          <div className="pf-glass" style={{ padding: "22px 24px", borderRadius: 16 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <Layers size={20} color="var(--pf-warning)" />
-                <span style={{ fontWeight: 700, fontSize: 15 }}>Heavy Spiral & Lamination</span>
-              </div>
-              <span className="pf-badge pf-badge-green" style={{ fontSize: 12 }}>Ready</span>
-            </div>
-            <div style={{ fontSize: 13, color: "var(--pf-text-secondary)", marginBottom: 10 }}>
-              Coil stock: 240 units • Thermal pouches: 180 units
-            </div>
-            <div className="pf-progress" style={{ height: 7, borderRadius: 6 }}>
-              <div className="pf-progress-bar" style={{ width: "88%" }} />
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* Inspect Modal */}

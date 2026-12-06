@@ -20,11 +20,17 @@ function StatusBadge({ status }: { status: OrderStatus }) {
   );
 }
 
-export function CustomerOrders() {
+interface CustomerOrdersProps {
+  initialOrderId?: string | null;
+  onClearInitialOrder?: () => void;
+}
+
+export function CustomerOrders({ initialOrderId = null, onClearInitialOrder }: CustomerOrdersProps) {
   const { user } = useAuth();
   const { orders } = useOrderStore();
   const [activeFilter, setActiveFilter] = useState<FilterTab>("all");
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const activeSelectedOrderId = selectedOrderId ?? initialOrderId ?? null;
 
   // Retrieve orders for logged-in user or guest customer
   const allOrders = React.useMemo(() => {
@@ -54,11 +60,14 @@ export function CustomerOrders() {
     }
   });
 
-  if (selectedOrderId) {
+  if (activeSelectedOrderId) {
     return (
       <OrderDetailView
-        orderId={selectedOrderId}
-        onBack={() => setSelectedOrderId(null)}
+        orderId={activeSelectedOrderId}
+        onBack={() => {
+          setSelectedOrderId(null);
+          onClearInitialOrder?.();
+        }}
       />
     );
   }

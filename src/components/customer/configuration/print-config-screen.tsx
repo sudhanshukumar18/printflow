@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import {
   ArrowLeft, ArrowRight, Minus, Plus, Check, Clock,
   BookOpen, FileText, Briefcase, User, ShoppingCart,
@@ -14,9 +14,10 @@ import { PRINT_PRESETS } from "@/lib/presets";
 import { formatCurrency, generateOrderNumber } from "@/lib/utils";
 import { DEMO_PRICING_RULES, DEMO_SERVICES } from "@/lib/mock-data";
 import { getShopFromDB } from "@/lib/db-service";
+import { uploadDocumentToStorage } from "@/lib/storage-service";
 import { getShopById } from "@/lib/multi-shop";
 import { UpiCheckoutModal } from "../checkout/upi-checkout-modal";
-import type { PaperSize, ColorMode, Sides, Orientation, ServiceType, OrderItemService, PrintPreset, PaymentGatewayProvider, PaymentGatewaySettings } from "@/lib/types";
+import type { PaperSize, ColorMode, Sides, Orientation, ServiceType, OrderItemService, PrintPreset, PaymentGatewayProvider, PaymentGatewaySettings, OrderFile } from "@/lib/types";
 import {
   PAPER_SIZE_LABELS,
   COLOR_MODE_LABELS,
@@ -144,8 +145,11 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
     }
   }, [user]);
 
-  const totalPages = uploadFiles.reduce((sum, f) => sum + (f.pageCount || 1), 0);
-  const effectivePages = printConfig.pageSelection === "ALL" ? totalPages : (printConfig.selectedPageCount || totalPages);
+  const totalPages = Math.max(1, uploadFiles.reduce((sum, f) => sum + (f.pageCount || 1), 0));
+  const effectivePages = Math.max(
+    1,
+    printConfig.pageSelection === "ALL" ? totalPages : (printConfig.selectedPageCount || totalPages)
+  );
 
   // Live Price calculation
   const priceBreakdown = useMemo(() => {
@@ -207,6 +211,45 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
     }
   };
 
+  const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+  const uploadedFilesCacheRef = useRef<{ orderNum: string; promise: Promise<OrderFile[]> } | null>(null);
+  const submittedOrderNumbersRef = useRef<Set<string>>(new Set());
+
+  const prepareOrderFilesWithUrls = async (orderNum: string): Promise<OrderFile[]> => {
+    if (uploadedFilesCacheRef.current?.orderNum === orderNum) {
+      return uploadedFilesCacheRef.current.promise;
+    }
+
+    const promise = Promise.all(
+      uploadFiles.map(async (f) => {
+        if (f.fileUrl) {
+          return {
+            fileId: f.documentId || f.id,
+            fileName: f.name,
+            fileType: f.type,
+            fileUrl: f.fileUrl,
+            storagePath: f.storagePath || `orders/${orderNum}/${f.name}`,
+            pageCount: f.pageCount || 1,
+            fileSize: f.size,
+          };
+        }
+        const uploaded = await uploadDocumentToStorage(orderNum, f.file);
+        return {
+          fileId: f.documentId || f.id,
+          fileName: f.name,
+          fileType: f.type,
+          fileUrl: uploaded.downloadUrl,
+          storagePath: uploaded.storagePath,
+          pageCount: f.pageCount || 1,
+          fileSize: f.size,
+        };
+      })
+    );
+
+    uploadedFilesCacheRef.current = { orderNum, promise };
+    return promise;
+  };
+
   // Online UPI Checkout Trigger
   const handleInitiateOnlinePayment = () => {
     if (!validateContact()) return;
@@ -216,6 +259,7 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
     setProvisionalOrderNumber(orderNum);
     setGatewayServerOrder(null);
     setSubmittedAutoVerified(false);
+    void prepareOrderFilesWithUrls(orderNum);
     setShowUpiModal(true);
   };
 
@@ -229,6 +273,7 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
 
     const orderNum = provisionalOrderNumber || generateOrderNumber();
     try {
+      const preparedFiles = await prepareOrderFilesWithUrls(orderNum);
       const res = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -240,13 +285,14 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
           customerPhone: customerPhone.trim(),
           customerNotes: customerNotes.trim() || undefined,
           paymentMethod: "UPI",
-          files: uploadFiles.map((f) => ({
-            fileId: f.documentId || f.id,
-            fileName: f.name,
-            fileType: f.type,
+          files: preparedFiles.map((f) => ({
+            fileId: f.fileId,
+            fileName: f.fileName,
+            fileUrl: f.fileUrl,
+            mimeType: f.fileType,
             pageCount: f.pageCount || 1,
-            fileSize: f.size,
-            storagePath: `orders/${orderNum}/${f.name}`,
+            fileSize: f.fileSize,
+            storagePath: f.storagePath,
           })),
           printSettings: printConfig,
           services: selectedServices,
@@ -281,103 +327,111 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
   };
 
   // Counter Checkout Trigger
-  const handlePlaceCounterOrder = () => {
+  const handlePlaceCounterOrder = async () => {
+    if (isPlacingOrder) return;
     if (!validateContact()) return;
     saveContactLocally();
 
-    const orderNum = generateOrderNumber();
-    const order = createOrder(
-      {
-        customerId: user?.id || `cust_${Date.now()}`,
-        customerName: customerName.trim(),
-        customerPhone: customerPhone.trim(),
-        customerNotes: customerNotes.trim() || undefined,
-        printCenterId: targetShop.id,
-        shopId: targetShop.id,
-        orderId: orderNum,
-        orderNumber: orderNum,
-        status: "SUBMITTED",
-        paymentStatus: "PAY_AT_COUNTER",
-        paymentMethod: "COUNTER",
-        subtotal: priceBreakdown.printingSubtotal,
-        serviceTotal: priceBreakdown.serviceTotal,
-        deliveryFee: 0,
-        totalAmount: priceBreakdown.total,
-        totalFileSize: uploadFiles.reduce((sum, f) => sum + (f.size || 0), 0),
-        currency: "INR",
-        createdAt: new Date().toISOString(),
-        files: uploadFiles.map((f) => ({
-          fileId: f.documentId || f.id,
-          fileName: f.name,
-          fileType: f.type,
-          pageCount: f.pageCount || 1,
-          fileSize: f.size,
-          storagePath: `orders/${orderNum}/${f.name}`,
-        })),
-        totalPages: effectivePages,
-        printSettings: printConfig,
-        pricing: {
-          subtotal: priceBreakdown.printingSubtotal,
-          serviceTotal: priceBreakdown.serviceTotal,
-          pageRate,
-          total: priceBreakdown.total,
-        },
-        payment: {
-          method: "COUNTER",
-          status: "PAY_AT_COUNTER",
-        },
-      },
-      uploadFiles.map((file) => ({
-        documentId: file.documentId || file.id,
-        documentName: file.name,
-        fileSize: file.size,
-        mimeType: file.type,
-        paperSize: printConfig.paperSize,
-        colorMode: printConfig.colorMode,
-        sides: printConfig.sides,
-        orientation: printConfig.orientation,
-        selectedPages: printConfig.pageSelection === "ALL" ? `1-${file.pageCount || 1}` : (printConfig.customPageRange || `1-${file.pageCount || 1}`),
-        pageCount: file.pageCount || 1,
-        copies: printConfig.copies,
-        basePrice: priceBreakdown.printingSubtotal,
-        servicePrice: priceBreakdown.serviceTotal,
-        totalPrice: priceBreakdown.total,
-        services: selectedServices,
-        configurationSnapshot: {
-          paperSize: printConfig.paperSize,
-          colorMode: printConfig.colorMode,
-          sides: printConfig.sides,
-          orientation: printConfig.orientation,
-          copies: printConfig.copies,
-          selectedPages: effectivePages,
-          pageRate,
-          printingTotal: priceBreakdown.printingSubtotal,
-          services: selectedServices,
-          total: priceBreakdown.total,
-        },
-        createdAt: new Date().toISOString(),
-      }))
-    );
+    setIsPlacingOrder(true);
+    try {
+      const orderNum = generateOrderNumber();
+      if (submittedOrderNumbersRef.current.has(orderNum)) return;
+      submittedOrderNumbersRef.current.add(orderNum);
 
-    if (typeof window !== "undefined") {
-      const existing = JSON.parse(localStorage.getItem("printflow_guest_orders") || "[]");
-      if (!existing.includes(order.id)) {
-        localStorage.setItem("printflow_guest_orders", JSON.stringify([order.id, ...existing]));
+      const snapshotFiles = [...uploadFiles];
+      const snapshotConfig = { ...printConfig };
+      const snapshotServices = [...selectedServices];
+      const snapshotBreakdown = { ...priceBreakdown, total: Math.max(1, priceBreakdown.total) };
+      const snapshotPages = Math.max(1, effectivePages);
+      const snapshotPageRate = pageRate;
+      const preparedFiles = await prepareOrderFilesWithUrls(orderNum);
+      const order = createOrder(
+        {
+          customerId: user?.id || `cust_${Date.now()}`,
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          customerNotes: customerNotes.trim() || undefined,
+          printCenterId: targetShop.id,
+          shopId: targetShop.id,
+          orderId: orderNum,
+          orderNumber: orderNum,
+          status: "SUBMITTED",
+          paymentStatus: "PAY_AT_COUNTER",
+          paymentMethod: "COUNTER",
+          subtotal: snapshotBreakdown.printingSubtotal,
+          serviceTotal: snapshotBreakdown.serviceTotal,
+          deliveryFee: 0,
+          totalAmount: snapshotBreakdown.total,
+          totalFileSize: snapshotFiles.reduce((sum, f) => sum + (f.size || 0), 0),
+          currency: "INR",
+          createdAt: new Date().toISOString(),
+          files: preparedFiles,
+          totalPages: snapshotPages,
+          printSettings: snapshotConfig,
+          pricing: {
+            subtotal: snapshotBreakdown.printingSubtotal,
+            serviceTotal: snapshotBreakdown.serviceTotal,
+            pageRate: snapshotPageRate,
+            total: snapshotBreakdown.total,
+          },
+          payment: {
+            method: "COUNTER",
+            status: "PAY_AT_COUNTER",
+          },
+        },
+        snapshotFiles.map((file) => ({
+          documentId: file.documentId || file.id,
+          documentName: file.name,
+          fileSize: file.size,
+          mimeType: file.type,
+          paperSize: snapshotConfig.paperSize,
+          colorMode: snapshotConfig.colorMode,
+          sides: snapshotConfig.sides,
+          orientation: snapshotConfig.orientation,
+          selectedPages: snapshotConfig.pageSelection === "ALL" ? `1-${file.pageCount || 1}` : (snapshotConfig.customPageRange || `1-${file.pageCount || 1}`),
+          pageCount: file.pageCount || 1,
+          copies: snapshotConfig.copies,
+          basePrice: snapshotBreakdown.printingSubtotal,
+          servicePrice: snapshotBreakdown.serviceTotal,
+          totalPrice: snapshotBreakdown.total,
+          services: snapshotServices,
+          configurationSnapshot: {
+            paperSize: snapshotConfig.paperSize,
+            colorMode: snapshotConfig.colorMode,
+            sides: snapshotConfig.sides,
+            orientation: snapshotConfig.orientation,
+            copies: snapshotConfig.copies,
+            selectedPages: snapshotPages,
+            pageRate: snapshotPageRate,
+            printingTotal: snapshotBreakdown.printingSubtotal,
+            services: snapshotServices,
+            total: snapshotBreakdown.total,
+          },
+          createdAt: new Date().toISOString(),
+        }))
+      );
+
+      if (typeof window !== "undefined") {
+        const existing = JSON.parse(localStorage.getItem("printflow_guest_orders") || "[]");
+        const nextGuestIds = Array.from(new Set([order.orderNumber, order.id, ...existing]));
+        localStorage.setItem("printflow_guest_orders", JSON.stringify(nextGuestIds));
       }
-    }
 
-    setCreatedOrderNumber(order.orderNumber);
-    setSubmittedPaymentMethod("COUNTER");
-    setSubmittedTotalAmount(priceBreakdown.total);
-    setShowSuccess(true);
-    setTimeout(() => {
-      resetPrintConfig();
-      clearUploadFiles();
-    }, 500);
+      setCreatedOrderNumber(order.orderNumber);
+      setSubmittedPaymentMethod("COUNTER");
+      setSubmittedTotalAmount(snapshotBreakdown.total);
+      setShowSuccess(true);
+      setTimeout(() => {
+        resetPrintConfig();
+        clearUploadFiles();
+      }, 500);
+    } finally {
+      setIsPlacingOrder(false);
+    }
   };
 
   // UPI payment submitted with UTR / Intent or Auto-Verified Gateway
-  const handleUpiPaymentConfirmed = (details: {
+  const handleUpiPaymentConfirmed = async (details: {
     upiRefNumber?: string;
     upiApp: string;
     autoVerified?: boolean;
@@ -389,9 +443,20 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
     trackingToken?: string;
   }) => {
     const orderNum = gatewayServerOrder?.orderNumber || provisionalOrderNumber || generateOrderNumber();
+    if (submittedOrderNumbersRef.current.has(orderNum)) return;
+    submittedOrderNumbersRef.current.add(orderNum);
+
     const isVerified = Boolean(details.autoVerified && details.gatewayPaymentId);
     const resolvedOrderId = details.serverOrderId || gatewayServerOrder?.orderId;
     const resolvedTrackingToken = details.trackingToken || gatewayServerOrder?.trackingToken;
+
+    const snapshotFiles = [...uploadFiles];
+    const snapshotConfig = { ...printConfig };
+    const snapshotServices = [...selectedServices];
+    const snapshotBreakdown = { ...priceBreakdown, total: Math.max(1, priceBreakdown.total) };
+    const snapshotPages = Math.max(1, effectivePages);
+    const snapshotPageRate = pageRate;
+    const preparedFiles = await prepareOrderFilesWithUrls(orderNum);
 
     const order = createOrder(
       {
@@ -411,28 +476,21 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
         upiApp: details.gateway || details.upiApp,
         paymentVerifiedAt: isVerified ? new Date().toISOString() : undefined,
         paymentVerifiedBy: isVerified ? `GATEWAY:${details.gateway}` : undefined,
-        subtotal: priceBreakdown.printingSubtotal,
-        serviceTotal: priceBreakdown.serviceTotal,
+        subtotal: snapshotBreakdown.printingSubtotal,
+        serviceTotal: snapshotBreakdown.serviceTotal,
         deliveryFee: 0,
-        totalAmount: priceBreakdown.total,
-        totalFileSize: uploadFiles.reduce((sum, f) => sum + (f.size || 0), 0),
+        totalAmount: snapshotBreakdown.total,
+        totalFileSize: snapshotFiles.reduce((sum, f) => sum + (f.size || 0), 0),
         currency: "INR",
         createdAt: new Date().toISOString(),
-        files: uploadFiles.map((f) => ({
-          fileId: f.documentId || f.id,
-          fileName: f.name,
-          fileType: f.type,
-          pageCount: f.pageCount || 1,
-          fileSize: f.size,
-          storagePath: `orders/${orderNum}/${f.name}`,
-        })),
-        totalPages: effectivePages,
-        printSettings: printConfig,
+        files: preparedFiles,
+        totalPages: snapshotPages,
+        printSettings: snapshotConfig,
         pricing: {
-          subtotal: priceBreakdown.printingSubtotal,
-          serviceTotal: priceBreakdown.serviceTotal,
-          pageRate,
-          total: priceBreakdown.total,
+          subtotal: snapshotBreakdown.printingSubtotal,
+          serviceTotal: snapshotBreakdown.serviceTotal,
+          pageRate: snapshotPageRate,
+          total: snapshotBreakdown.total,
         },
         payment: {
           method: "UPI",
@@ -447,33 +505,33 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
           verifiedBy: isVerified ? `GATEWAY:${details.gateway}` : undefined,
         },
       },
-      uploadFiles.map((file) => ({
+      snapshotFiles.map((file) => ({
         documentId: file.documentId || file.id,
         documentName: file.name,
         fileSize: file.size,
         mimeType: file.type,
-        paperSize: printConfig.paperSize,
-        colorMode: printConfig.colorMode,
-        sides: printConfig.sides,
-        orientation: printConfig.orientation,
-        selectedPages: printConfig.pageSelection === "ALL" ? `1-${file.pageCount || 1}` : (printConfig.customPageRange || `1-${file.pageCount || 1}`),
+        paperSize: snapshotConfig.paperSize,
+        colorMode: snapshotConfig.colorMode,
+        sides: snapshotConfig.sides,
+        orientation: snapshotConfig.orientation,
+        selectedPages: snapshotConfig.pageSelection === "ALL" ? `1-${file.pageCount || 1}` : (snapshotConfig.customPageRange || `1-${file.pageCount || 1}`),
         pageCount: file.pageCount || 1,
-        copies: printConfig.copies,
-        basePrice: priceBreakdown.printingSubtotal,
-        servicePrice: priceBreakdown.serviceTotal,
-        totalPrice: priceBreakdown.total,
-        services: selectedServices,
+        copies: snapshotConfig.copies,
+        basePrice: snapshotBreakdown.printingSubtotal,
+        servicePrice: snapshotBreakdown.serviceTotal,
+        totalPrice: snapshotBreakdown.total,
+        services: snapshotServices,
         configurationSnapshot: {
-          paperSize: printConfig.paperSize,
-          colorMode: printConfig.colorMode,
-          sides: printConfig.sides,
-          orientation: printConfig.orientation,
-          copies: printConfig.copies,
-          selectedPages: effectivePages,
-          pageRate,
-          printingTotal: priceBreakdown.printingSubtotal,
-          services: selectedServices,
-          total: priceBreakdown.total,
+          paperSize: snapshotConfig.paperSize,
+          colorMode: snapshotConfig.colorMode,
+          sides: snapshotConfig.sides,
+          orientation: snapshotConfig.orientation,
+          copies: snapshotConfig.copies,
+          selectedPages: snapshotPages,
+          pageRate: snapshotPageRate,
+          printingTotal: snapshotBreakdown.printingSubtotal,
+          services: snapshotServices,
+          total: snapshotBreakdown.total,
         },
         createdAt: new Date().toISOString(),
       })),
@@ -488,15 +546,14 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
 
     if (typeof window !== "undefined") {
       const existing = JSON.parse(localStorage.getItem("printflow_guest_orders") || "[]");
-      if (!existing.includes(order.id)) {
-        localStorage.setItem("printflow_guest_orders", JSON.stringify([order.id, ...existing]));
-      }
+      const nextGuestIds = Array.from(new Set([order.orderNumber, order.id, ...existing]));
+      localStorage.setItem("printflow_guest_orders", JSON.stringify(nextGuestIds));
     }
 
     setCreatedOrderNumber(order.orderNumber);
     setSubmittedPaymentMethod("UPI");
     setSubmittedAutoVerified(isVerified);
-    setSubmittedTotalAmount(priceBreakdown.total);
+    setSubmittedTotalAmount(snapshotBreakdown.total);
     setShowSuccess(true);
     setTimeout(() => {
       resetPrintConfig();
@@ -1029,6 +1086,7 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
                 <button
                   type="button"
                   className="pf-btn pf-btn-primary pf-btn-full pf-btn-lg"
+                  disabled={isPlacingOrder}
                   onClick={handlePlaceCounterOrder}
                   style={{
                     fontSize: 15,
@@ -1039,7 +1097,7 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
                   }}
                 >
                   <Banknote size={18} />
-                  Place Order (Pay at Counter)
+                  {isPlacingOrder ? "Uploading Files & Placing Order..." : "Place Order (Pay at Counter)"}
                 </button>
               )}
 

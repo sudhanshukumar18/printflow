@@ -794,53 +794,64 @@ body {
   left: 0;
   top: 0;
   bottom: 0;
-  width: 260px;
-  background: rgba(255, 255, 255, 0.75);
+  width: 280px;
+  background: rgba(255, 255, 255, 0.88);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
   border-right: 1px solid var(--pf-glass-border);
   z-index: 40;
   display: flex;
   flex-direction: column;
-  padding: 24px 0;
+  padding: 20px 0;
   overflow-y: auto;
+}
+
+.pf-sidebar-section-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  padding: 4px 26px 8px;
 }
 
 .pf-sidebar-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 24px;
-  margin: 2px 12px;
-  border-radius: var(--pf-radius-md);
-  font-size: 14px;
-  font-weight: 500;
+  gap: 14px;
+  padding: 13px 16px;
+  margin: 4px 14px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 600;
   color: var(--pf-text-secondary);
   cursor: pointer;
   transition: all var(--pf-transition);
   border: none;
   background: transparent;
   text-align: left;
-  width: calc(100% - 24px);
-  min-height: 44px;
+  width: calc(100% - 28px);
+  min-height: 50px;
   font-family: inherit;
 }
 
 .pf-sidebar-item:hover {
-  background: rgba(59, 130, 246, 0.06);
+  background: rgba(15, 23, 42, 0.05);
   color: var(--pf-text-primary);
+  transform: translateX(2px);
 }
 
 .pf-sidebar-item-active {
   background: var(--pf-accent-gradient, linear-gradient(135deg, #6366f1, #7c3aed));
   color: white !important;
   font-weight: 700;
-  box-shadow: 0 4px 14px var(--pf-accent-shadow, rgba(124, 58, 237, 0.3));
+  box-shadow: 0 8px 20px -4px var(--pf-accent-shadow, rgba(124, 58, 237, 0.35));
 }
 
 .pf-sidebar-item-active:hover {
   background: var(--pf-accent-gradient-hover, linear-gradient(135deg, #4f46e5, #6d28d9)) !important;
   color: white !important;
+  transform: none;
 }
 
 /* ── Preset Card ── */
@@ -931,7 +942,7 @@ body {
 }
 
 .pf-page-owner {
-  padding-left: 260px;
+  padding-left: 280px;
 }
 
 .pf-container {

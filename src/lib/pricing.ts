@@ -46,7 +46,7 @@ export function getPageRate(
   colorMode: ColorMode,
   pricingRules?: PricingRule[]
 ): number {
-  // Try to find a matching pricing rule
+  // Try to find a matching active pricing rule with a valid positive price
   if (pricingRules && pricingRules.length > 0) {
     const rule = pricingRules.find(
       (r) =>
@@ -54,7 +54,10 @@ export function getPageRate(
         r.colorMode === colorMode &&
         r.active
     );
-    if (rule) return rule.price;
+    const parsedPrice = rule ? Number(rule.price) : NaN;
+    if (Number.isFinite(parsedPrice) && parsedPrice > 0) {
+      return parsedPrice;
+    }
   }
 
   // Fallback to defaults

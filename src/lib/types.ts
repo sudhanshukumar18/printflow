@@ -434,6 +434,8 @@ export interface UploadFile {
   status: "idle" | "uploading" | "success" | "error";
   pageCount?: number;
   documentId?: string;
+  fileUrl?: string;
+  storagePath?: string;
   errorMessage?: string;
 }
 

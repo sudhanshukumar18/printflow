@@ -72,7 +72,7 @@ export function OwnerApp() {
           setShopName(userShop.name);
           return;
         }
-      } catch {}
+      } catch { }
       setShopName("QuickPrint Hub");
     };
 
@@ -110,26 +110,85 @@ export function OwnerApp() {
   };
 
   const navItems = [
-    { id: "dashboard" as const, label: "Overview", icon: LayoutDashboard },
-    { id: "queue" as const, label: "Print Queue", icon: Printer, badge: activeQueueCount },
-    { id: "pickup" as const, label: "Counter Pickup", icon: CheckCircle2, badge: readyPickupCount },
-    { id: "services" as const, label: "Services & Rates", icon: Layers },
-    { id: "analytics" as const, label: "Analytics", icon: BarChart3 },
-    { id: "settings" as const, label: "Settings", icon: Settings },
+    { id: "dashboard" as const, label: "Overview", icon: LayoutDashboard, group: "operations" as const },
+    { id: "queue" as const, label: "Print Queue", icon: Printer, badge: activeQueueCount, group: "operations" as const },
+    { id: "pickup" as const, label: "Counter Pickup", icon: CheckCircle2, badge: readyPickupCount, group: "operations" as const },
+    { id: "services" as const, label: "Services & Rates", icon: Layers, group: "manage" as const },
+    { id: "analytics" as const, label: "Analytics", icon: BarChart3, group: "manage" as const },
+    { id: "settings" as const, label: "Settings", icon: Settings, group: "manage" as const },
   ];
+
+  const renderSidebarButton = (item: (typeof navItems)[number]) => {
+    const isActive = activeTab === item.id;
+    return (
+      <button
+        key={item.id}
+        onClick={() => {
+          setActiveTab(item.id);
+          setMobileMenuOpen(false);
+        }}
+        className={`pf-sidebar-item ${isActive ? "pf-sidebar-item-active" : ""}`}
+      >
+        <item.icon size={21} strokeWidth={isActive ? 2.4 : 2} style={{ flexShrink: 0 }} />
+        <span style={{ flex: 1, letterSpacing: "-0.01em" }}>{item.label}</span>
+        {item.badge !== undefined && item.badge > 0 && (
+          <span
+            style={{
+              padding: "3px 10px",
+              minWidth: 26,
+              textAlign: "center",
+              borderRadius: 999,
+              background: isActive ? "rgba(255, 255, 255, 0.24)" : "rgba(15, 23, 42, 0.07)",
+              border: isActive ? "1px solid rgba(255, 255, 255, 0.28)" : "1px solid rgba(15, 23, 42, 0.06)",
+              color: isActive ? "#ffffff" : "#0f172a",
+              fontSize: 12,
+              fontWeight: 800,
+              lineHeight: 1.2,
+            }}
+          >
+            {item.badge}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  const activeNav = navItems.find((item) => item.id === activeTab) || navItems[0];
+  const ActiveNavIcon = activeNav.icon;
 
   return (
     <div className="pf-page pf-page-owner">
+      <style>{`
+        @media (max-width: 900px) {
+          .pf-owner-header-pills {
+            display: none !important;
+          }
+        }
+        @media (max-width: 640px) {
+          .pf-owner-header-shop {
+            display: none !important;
+          }
+          .pf-owner-header-bar {
+            padding: 10px 16px !important;
+          }
+          .pf-owner-trial-bar {
+            padding: 8px 16px !important;
+          }
+          .pf-owner-alerts-label {
+            display: none !important;
+          }
+        }
+      `}</style>
       {/* Desktop / Tablet Sidebar */}
       <aside className={`pf-sidebar ${mobileMenuOpen ? "pf-sidebar-open" : ""}`}>
-        {/* Brand & Status (Matching Screenshot 1) */}
-        <div style={{ padding: "0 24px 20px 24px", borderBottom: "1px solid var(--pf-border-subtle)", display: "flex", flexDirection: "column", gap: 14 }}>
+        {/* Brand & Status */}
+        <div style={{ padding: "0 20px 20px 20px", borderBottom: "1px solid var(--pf-border-subtle)", display: "flex", flexDirection: "column", gap: 14 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
               <div
                 style={{
-                  width: 44,
-                  height: 44,
+                  width: 46,
+                  height: 46,
                   borderRadius: "14px",
                   background: "var(--pf-accent-gradient, linear-gradient(135deg, #6366f1, #7c3aed))",
                   display: "flex",
@@ -138,13 +197,14 @@ export function OwnerApp() {
                   color: "white",
                   fontSize: 22,
                   fontWeight: 900,
+                  flexShrink: 0,
                   boxShadow: "0 6px 16px var(--pf-accent-shadow, rgba(99, 102, 241, 0.35))",
                 }}
               >
                 {shopName.charAt(0) || "P"}
               </div>
-              <div>
-                <div style={{ fontWeight: 800, fontSize: 17, color: "#0f172a" }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 800, fontSize: 18, color: "#0f172a", lineHeight: 1.2 }}>
                   {shopName}
                 </div>
                 {/* Subscription Badge in Sidebar */}
@@ -238,41 +298,25 @@ export function OwnerApp() {
         </div>
 
         {/* Navigation links */}
-        <nav style={{ padding: "16px 0", flex: 1 }}>
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => {
-                setActiveTab(item.id);
-                setMobileMenuOpen(false);
-              }}
-              className={`pf-sidebar-item ${activeTab === item.id ? "pf-sidebar-item-active" : ""}`}
-            >
-              <item.icon size={19} />
-              <span style={{ flex: 1 }}>{item.label}</span>
-              {item.badge !== undefined && item.badge > 0 && (
-                <span
-                  style={{
-                    padding: "2px 8px",
-                    borderRadius: 100,
-                    background: activeTab === item.id ? "var(--pf-blue-600)" : "rgba(59, 130, 246, 0.15)",
-                    color: activeTab === item.id ? "white" : "var(--pf-blue-600)",
-                    fontSize: 11,
-                    fontWeight: 700,
-                  }}
-                >
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          ))}
+        <nav style={{ padding: "18px 0", flex: 1, display: "flex", flexDirection: "column" }}>
+          <div className="pf-sidebar-section-label">Operations</div>
+          {navItems.filter((item) => item.group === "operations").map(renderSidebarButton)}
+
+          <div
+            style={{
+              marginTop: 14,
+              paddingTop: 14,
+              borderTop: "1px dashed rgba(203, 213, 225, 0.75)",
+            }}
+          >
+            <div className="pf-sidebar-section-label">Shop &amp; Insights</div>
+            {navItems.filter((item) => item.group === "manage").map(renderSidebarButton)}
+          </div>
 
           {/* Admin link ONLY appears for users with the admin role */}
           {userIsAdmin && (
-            <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px dashed rgba(226, 232, 240, 0.9)", paddingLeft: 12, paddingRight: 12 }}>
-              <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6, paddingLeft: 8 }}>
-                Platform Control
-              </div>
+            <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px dashed rgba(203, 213, 225, 0.75)" }}>
+              <div className="pf-sidebar-section-label">Platform Control</div>
               <Link
                 href="/admin"
                 className="pf-sidebar-item"
@@ -281,20 +325,14 @@ export function OwnerApp() {
                   border: "1px solid rgba(168, 85, 247, 0.3)",
                   color: "#7e22ce",
                   fontWeight: 700,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 12,
                   textDecoration: "none",
-                  borderRadius: "12px",
-                  padding: "10px 14px",
-                  transition: "all 0.15s ease",
                 }}
               >
-                <ShieldCheck size={19} color="#7e22ce" />
+                <ShieldCheck size={21} color="#7e22ce" style={{ flexShrink: 0 }} />
                 <span style={{ flex: 1 }}>Admin Panel</span>
                 <span
                   style={{
-                    padding: "2px 7px",
+                    padding: "3px 8px",
                     borderRadius: 6,
                     background: "linear-gradient(135deg, #7e22ce, #a855f7)",
                     color: "white",
@@ -309,6 +347,64 @@ export function OwnerApp() {
             </div>
           )}
         </nav>
+
+        {/* Quick Live Counter Pulse Card */}
+        <div style={{ padding: "0 14px 14px 14px" }}>
+          <div
+            style={{
+              background: "linear-gradient(145deg, #f8fafc 0%, #f1f5f9 100%)",
+              border: "1px solid #e2e8f0",
+              borderRadius: 14,
+              padding: "12px 14px",
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
+              gap: 10,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("queue");
+                setMobileMenuOpen(false);
+              }}
+              style={{
+                textAlign: "left",
+                background: "#ffffff",
+                border: "1px solid #e2e8f0",
+                borderRadius: 10,
+                padding: "9px 10px",
+                cursor: "pointer",
+                fontFamily: "inherit",
+              }}
+            >
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 2 }}>In Queue</div>
+              <div style={{ fontSize: 20, fontWeight: 900, color: "#0f172a", lineHeight: 1.1 }}>
+                {activeQueueCount}
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("pickup");
+                setMobileMenuOpen(false);
+              }}
+              style={{
+                textAlign: "left",
+                background: "#ffffff",
+                border: "1px solid #e2e8f0",
+                borderRadius: 10,
+                padding: "9px 10px",
+                cursor: "pointer",
+                fontFamily: "inherit",
+              }}
+            >
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", marginBottom: 2 }}>Ready</div>
+              <div style={{ fontSize: 20, fontWeight: 900, color: readyPickupCount > 0 ? "#059669" : "#0f172a", lineHeight: 1.1 }}>
+                {readyPickupCount}
+              </div>
+            </button>
+          </div>
+        </div>
 
         {/* Sidebar Footer: Clerk user profile & popover menu */}
         <div style={{ padding: "16px 16px 0 16px", borderTop: "1px solid var(--pf-border-subtle)" }}>
@@ -327,28 +423,31 @@ export function OwnerApp() {
         </div>
       </aside>
 
-      {/* ── Top Slim Trial / Status Banner (Matching Aeonlab Reference) ── */}
+      {/* ── Top Slim Trial / Status Banner ── */}
       {isTrial ? (
         <div
+          className="pf-owner-trial-bar"
           style={{
-            background: "linear-gradient(90deg, #eff6ff 0%, #eef2ff 100%)",
-            borderBottom: "1px solid rgba(199, 210, 254, 0.7)",
-            padding: "10px 32px",
+            background: "linear-gradient(90deg, rgba(238, 242, 255, 0.95) 0%, rgba(224, 231, 255, 0.72) 55%, rgba(240, 249, 255, 0.95) 100%)",
+            borderBottom: "1px solid rgba(199, 210, 254, 0.75)",
+            padding: "8px 32px",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            fontSize: 13,
+            gap: 12,
+            flexWrap: "wrap",
+            fontSize: 12.5,
             color: "#3730a3",
             fontWeight: 500,
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
             <div
               style={{
-                width: 26,
-                height: 26,
+                width: 24,
+                height: 24,
                 borderRadius: 7,
-                background: "rgba(99, 102, 241, 0.12)",
+                background: "rgba(79, 70, 229, 0.12)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -356,42 +455,67 @@ export function OwnerApp() {
                 flexShrink: 0,
               }}
             >
-              <Sparkles size={14} />
+              <Sparkles size={13} />
             </div>
-            <span>
+            <span style={{ lineHeight: 1.4 }}>
               <strong style={{ fontWeight: 700, color: "#1e1b4b" }}>
                 {user?.subscriptionPlanName || (daysRemaining > 7 ? "1-Month (30 Days) Free Starter Trial" : "7-Day Free Starter Trial")}
               </strong>
               {" — "}
-              Your trial is active ({daysRemaining} day{daysRemaining !== 1 ? "s" : ""} left). Full Xerox queue & POS access enabled.
+              Your trial is active ({daysRemaining} day{daysRemaining !== 1 ? "s" : ""} left). Full Xerox queue &amp; POS access enabled.
             </span>
           </div>
 
-          <span
-            style={{
-              fontSize: 11.5,
-              fontWeight: 800,
-              padding: "3px 10px",
-              borderRadius: 100,
-              background: "rgba(99, 102, 241, 0.1)",
-              color: "#4338ca",
-              letterSpacing: "0.03em",
-              flexShrink: 0,
-            }}
-          >
-            {daysRemaining}D REMAINING
-          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 800,
+                padding: "3px 10px",
+                borderRadius: 100,
+                background: "#ffffff",
+                border: "1px solid rgba(165, 180, 252, 0.7)",
+                color: "#4338ca",
+                letterSpacing: "0.04em",
+              }}
+            >
+              {daysRemaining}D REMAINING
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsSubtab("profile");
+                setActiveTab("settings");
+              }}
+              style={{
+                fontSize: 11.5,
+                fontWeight: 700,
+                padding: "4px 11px",
+                borderRadius: 8,
+                border: "1px solid rgba(79, 70, 229, 0.25)",
+                background: "rgba(79, 70, 229, 0.1)",
+                color: "#3730a3",
+                cursor: "pointer",
+                fontFamily: "inherit",
+              }}
+            >
+              Manage Plan
+            </button>
+          </div>
         </div>
       ) : isExpired ? (
         <div
+          className="pf-owner-trial-bar"
           style={{
             background: "#fef2f2",
             borderBottom: "1px solid #fecaca",
-            padding: "10px 32px",
+            padding: "8px 32px",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            fontSize: 13,
+            gap: 12,
+            flexWrap: "wrap",
+            fontSize: 12.5,
             color: "#991b1b",
             fontWeight: 500,
           }}
@@ -399,8 +523,8 @@ export function OwnerApp() {
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <div
               style={{
-                width: 26,
-                height: 26,
+                width: 24,
+                height: 24,
                 borderRadius: 7,
                 background: "#fee2e2",
                 display: "flex",
@@ -410,7 +534,7 @@ export function OwnerApp() {
                 flexShrink: 0,
               }}
             >
-              <Lock size={14} />
+              <Lock size={13} />
             </div>
             <span>
               <strong style={{ fontWeight: 700 }}>Trial Expired (Read-Only)</strong>
@@ -426,12 +550,13 @@ export function OwnerApp() {
               fontSize: 11.5,
               fontWeight: 800,
               color: "#991b1b",
-              background: "transparent",
-              border: "none",
+              background: "#ffffff",
+              border: "1px solid #fca5a5",
+              borderRadius: 8,
               cursor: "pointer",
-              textDecoration: "underline",
               flexShrink: 0,
-              padding: 0,
+              padding: "4px 10px",
+              fontFamily: "inherit",
             }}
           >
             Upgrade Plan in Settings →
@@ -439,25 +564,28 @@ export function OwnerApp() {
         </div>
       ) : null}
 
-      {/* ── Top Navigation Bar (Clean & Proper, Only Notification Bell on Right) ── */}
+      {/* ── Top Navigation Bar ── */}
       <header
+        className="pf-owner-header-bar"
         style={{
           position: "sticky",
           top: 0,
           zIndex: 30,
-          padding: "12px 32px",
-          minHeight: 64,
-          background: "rgba(255, 255, 255, 0.8)",
+          padding: "10px 32px",
+          minHeight: 62,
+          background: "rgba(255, 255, 255, 0.88)",
           backdropFilter: "blur(20px)",
           WebkitBackdropFilter: "blur(20px)",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          borderBottom: "1px solid rgba(226, 232, 240, 0.8)",
+          gap: 16,
+          borderBottom: "1px solid rgba(226, 232, 240, 0.9)",
+          boxShadow: "0 1px 8px rgba(15, 23, 42, 0.03)",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          {/* Mobile hamburger menu toggle */}
+        {/* Left: Mobile menu toggle + Active Workspace Breadcrumb & Live Status */}
+        <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             className="pf-btn pf-btn-ghost pf-btn-icon pf-mobile-menu-btn"
@@ -465,51 +593,229 @@ export function OwnerApp() {
           >
             <Menu size={22} />
           </button>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            <div
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                background: "rgba(15, 23, 42, 0.05)",
+                border: "1px solid rgba(226, 232, 240, 0.9)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#0f172a",
+                flexShrink: 0,
+              }}
+            >
+              <ActiveNavIcon size={17} strokeWidth={2.2} />
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+              <span
+                className="pf-owner-header-shop"
+                style={{
+                  fontSize: 13.5,
+                  fontWeight: 600,
+                  color: "#64748b",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  maxWidth: 180,
+                }}
+              >
+                {shopName}
+              </span>
+              <span className="pf-owner-header-shop" style={{ color: "#cbd5e1", fontSize: 14, fontWeight: 600 }}>
+                /
+              </span>
+              <span
+                style={{
+                  fontSize: 14.5,
+                  fontWeight: 800,
+                  color: "#0f172a",
+                  letterSpacing: "-0.01em",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {activeNav.label}
+              </span>
+            </div>
+
+            <span
+              className="pf-owner-header-pills"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "4px 10px",
+                borderRadius: 999,
+                background: isReadOnly ? "#fef2f2" : "#ecfdf5",
+                border: isReadOnly ? "1px solid #fecaca" : "1px solid #a7f3d0",
+                color: isReadOnly ? "#b91c1c" : "#047857",
+                fontSize: 11.5,
+                fontWeight: 700,
+                marginLeft: 4,
+                whiteSpace: "nowrap",
+              }}
+            >
+              <span
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: "50%",
+                  background: isReadOnly ? "#ef4444" : "#10b981",
+                }}
+              />
+              {isReadOnly ? "Read-Only" : "Live Counter"}
+            </span>
+          </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          {/* Notifications Button */}
+        {/* Right: Quick Operational Shortcuts + Notifications */}
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+          <div className="pf-owner-header-pills" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => setActiveTab("queue")}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 7,
+                height: 36,
+                padding: "0 12px",
+                borderRadius: 10,
+                border: activeTab === "queue" ? "1px solid rgba(99, 102, 241, 0.35)" : "1px solid #e2e8f0",
+                background: activeTab === "queue" ? "rgba(99, 102, 241, 0.08)" : "#ffffff",
+                color: activeTab === "queue" ? "#4338ca" : "#334155",
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: "pointer",
+                fontFamily: "inherit",
+                transition: "all 0.15s ease",
+              }}
+              title="Open Print Queue"
+            >
+              <Printer size={14} />
+              <span>Queue</span>
+              <span
+                style={{
+                  padding: "1px 7px",
+                  borderRadius: 999,
+                  background: activeQueueCount > 0 ? "rgba(99, 102, 241, 0.14)" : "#f1f5f9",
+                  color: activeQueueCount > 0 ? "#4338ca" : "#64748b",
+                  fontSize: 11.5,
+                  fontWeight: 800,
+                }}
+              >
+                {activeQueueCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("pickup")}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 7,
+                height: 36,
+                padding: "0 12px",
+                borderRadius: 10,
+                border: activeTab === "pickup" ? "1px solid rgba(16, 185, 129, 0.4)" : "1px solid #e2e8f0",
+                background: activeTab === "pickup" ? "rgba(16, 185, 129, 0.08)" : "#ffffff",
+                color: activeTab === "pickup" ? "#047857" : "#334155",
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: "pointer",
+                fontFamily: "inherit",
+                transition: "all 0.15s ease",
+              }}
+              title="Open Counter Pickup"
+            >
+              <CheckCircle2 size={14} color={readyPickupCount > 0 ? "#059669" : undefined} />
+              <span>Ready</span>
+              <span
+                style={{
+                  padding: "1px 7px",
+                  borderRadius: 999,
+                  background: readyPickupCount > 0 ? "#d1fae5" : "#f1f5f9",
+                  color: readyPickupCount > 0 ? "#047857" : "#64748b",
+                  fontSize: 11.5,
+                  fontWeight: 800,
+                }}
+              >
+                {readyPickupCount}
+              </span>
+            </button>
+          </div>
+
           <button
-            onClick={() => setShowNotifications(!showNotifications)}
-            className="pf-btn pf-btn-ghost pf-btn-icon"
+            type="button"
+            onClick={() => {
+              setSettingsSubtab("shop");
+              setActiveTab("settings");
+            }}
             style={{
-              position: "relative",
-              width: 38,
-              height: 38,
-              minWidth: 38,
-              minHeight: 38,
-              borderRadius: 12,
-              background: showNotifications ? "rgba(59, 130, 246, 0.1)" : "rgba(255, 255, 255, 0.9)",
-              border: "1px solid rgba(226, 232, 240, 0.9)",
-              color: showNotifications ? "var(--pf-blue-600)" : "var(--pf-text-secondary)",
+              width: 36,
+              height: 36,
+              borderRadius: 10,
+              background: activeTab === "settings" ? "rgba(15, 23, 42, 0.08)" : "#ffffff",
+              border: "1px solid #e2e8f0",
+              color: "#475569",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               cursor: "pointer",
               transition: "all 0.15s ease",
-              boxShadow: "0 1px 3px rgba(0, 0, 0, 0.04)",
+            }}
+            title="Shop Settings"
+          >
+            <Settings size={16} />
+          </button>
+
+          {/* Notifications Button */}
+          <button
+            onClick={() => setShowNotifications(!showNotifications)}
+            style={{
+              position: "relative",
+              height: 36,
+              padding: "0 12px",
+              borderRadius: 10,
+              background: showNotifications ? "rgba(59, 130, 246, 0.1)" : "#ffffff",
+              border: showNotifications ? "1px solid rgba(59, 130, 246, 0.35)" : "1px solid #e2e8f0",
+              color: showNotifications ? "var(--pf-blue-600)" : "#0f172a",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 7,
+              cursor: "pointer",
+              transition: "all 0.15s ease",
+              fontSize: 12.5,
+              fontWeight: 700,
+              fontFamily: "inherit",
+              boxShadow: "0 1px 2px rgba(15, 23, 42, 0.04)",
             }}
             title="Notifications"
           >
-            <Bell size={19} />
+            <Bell size={16} />
+            <span className="pf-owner-alerts-label">Alerts</span>
             {unreadNotifs > 0 && (
               <span
                 style={{
-                  position: "absolute",
-                  top: -3,
-                  right: -3,
-                  minWidth: 17,
-                  height: 17,
+                  minWidth: 18,
+                  height: 18,
                   borderRadius: 9999,
                   background: "#ef4444",
                   color: "white",
-                  fontSize: 10,
+                  fontSize: 10.5,
                   fontWeight: 800,
-                  display: "flex",
+                  display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  padding: "0 4px",
-                  boxShadow: "0 0 0 2px white, 0 2px 6px rgba(239, 68, 68, 0.35)",
+                  padding: "0 5px",
+                  lineHeight: 1,
                 }}
               >
                 {unreadNotifs > 9 ? "9+" : unreadNotifs}

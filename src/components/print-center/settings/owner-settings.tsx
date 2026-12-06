@@ -6,11 +6,15 @@ import {
   Palette, Database, HelpCircle, Save, CheckCircle2,
   Copy, Share2, QrCode, ExternalLink, Printer, KeyRound,
   Download, Trash2, Smartphone, Volume2, Clock, MapPin, Phone,
-  HardDrive, ShieldCheck, RefreshCw, FileText, Eye, EyeOff, AlertCircle, Zap
+  HardDrive, ShieldCheck, RefreshCw, FileText, Eye, EyeOff, AlertCircle, Zap,
+  Calendar, Crown, Sparkles, Lock
 } from "lucide-react";
 import { useUser, useClerk } from "@clerk/nextjs";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
+import { useSubscription } from "@/hooks/use-subscription";
+import { formatExpiryDisplay, getSubscriptionPlans } from "@/lib/subscription";
+import { formatCurrency } from "@/lib/utils";
 import { DEMO_PRINT_CENTER } from "@/lib/mock-data";
 import { CounterStandeeModal } from "./counter-standee-modal";
 import { THEMES, ThemeId, applyTheme, getSavedThemeId } from "@/lib/theme";
@@ -38,6 +42,13 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
   const { user: clerkUser } = useUser();
   const clerk = useClerk();
   const { user: authUser, isAdmin, setExternalUser } = useAuth();
+  const {
+    status: subscriptionStatus,
+    planName: activePlanName,
+    daysRemaining,
+    isExpired,
+    isTrial,
+  } = useSubscription();
   const {
     orders,
     documentRetentionPolicy,
@@ -87,7 +98,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
           return parsed.ownerName.trim();
         }
       }
-    } catch {}
+    } catch { }
     return clerkUser?.fullName || clerkUser?.firstName || authUser?.fullName || "sudhanshu kumar";
   });
   const emailAddress = clerkUser?.primaryEmailAddress?.emailAddress || authUser?.email || "aeonslab@gmail.com";
@@ -185,7 +196,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
       } else if (clerkUser?.fullName) {
         setDisplayName(clerkUser.fullName);
       }
-    } catch {}
+    } catch { }
   }, [clerkUser]);
 
   useEffect(() => {
@@ -196,7 +207,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
         const data = await res.json();
         if (data?.gateways) setGatewayStatus(data.gateways);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [activeTab]);
 
   const showToast = (msg: string) => {
@@ -227,7 +238,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
           phone: phoneNumber,
         };
         localStorage.setItem("printflow_user", JSON.stringify(updatedUser));
-      } catch {}
+      } catch { }
 
       // Update auth context state immediately
       if (setExternalUser && authUser) {
@@ -366,7 +377,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
         updatedAt: new Date().toISOString(),
       };
       saveShop(shopRecord);
-      saveShopToDB(shopRecord).catch(() => {});
+      saveShopToDB(shopRecord).catch(() => { });
 
       if (typeof window !== "undefined") {
         setCustomerUrl(`${window.location.origin}/?store=${shopSlug}`);
@@ -424,7 +435,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
         updatedAt: new Date().toISOString(),
       };
       saveShop(shopRecord);
-      saveShopToDB(shopRecord).catch(() => {});
+      saveShopToDB(shopRecord).catch(() => { });
       showToast(
         nextProvider === "NONE"
           ? "Switched to Direct Exact-Amount UPI QR mode"
@@ -597,147 +608,400 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
             minHeight: 480,
           }}
         >
-          {/* TAB 1: PROFILE (Direct match to Screenshot 3) */}
+          {/* TAB 1: PROFILE + ACTIVE PLAN & EXPIRY */}
           {activeTab === "profile" && (
-            <form onSubmit={handleSaveProfile}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 28 }}>
-                <User size={20} color="#0f172a" />
-                <h2 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: 0 }}>
-                  Profile Information
-                </h2>
-              </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
+              <form onSubmit={handleSaveProfile}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 28 }}>
+                  <User size={20} color="#0f172a" />
+                  <h2 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                    Profile Information
+                  </h2>
+                </div>
 
-              {/* Avatar & User Header */}
-              <div style={{ display: "flex", alignItems: "center", gap: 18, marginBottom: 32 }}>
-                <div
+                {/* Avatar & User Header */}
+                <div style={{ display: "flex", alignItems: "center", gap: 18, marginBottom: 32 }}>
+                  <div
+                    style={{
+                      width: 60,
+                      height: 60,
+                      borderRadius: "16px",
+                      background: "var(--pf-accent-gradient, linear-gradient(135deg, #6366f1, #7c3aed))",
+                      color: "white",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontSize: 24,
+                      fontWeight: 800,
+                      boxShadow: "0 8px 20px var(--pf-accent-shadow, rgba(99, 102, 241, 0.3))",
+                      overflow: "hidden",
+                    }}
+                  >
+                    {clerkUser?.imageUrl ? (
+                      <img src={clerkUser.imageUrl} alt="Avatar" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                    ) : (
+                      userInitial
+                    )}
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 16, fontWeight: 800, color: "#0f172a" }}>
+                      {displayName}
+                    </div>
+                    <div style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>
+                      {emailAddress}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Display Name Input */}
+                <div style={{ marginBottom: 20 }}>
+                  <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                    Display Name
+                  </label>
+                  <input
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    style={{
+                      width: "100%",
+                      padding: "12px 16px",
+                      borderRadius: "10px",
+                      border: "1px solid #e2e8f0",
+                      fontSize: 14,
+                      color: "#0f172a",
+                      background: "white",
+                      outline: "none",
+                    }}
+                    required
+                  />
+                </div>
+
+                {/* Email Address Input */}
+                <div style={{ marginBottom: 20 }}>
+                  <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                    Email Address
+                  </label>
+                  <input
+                    type="email"
+                    value={emailAddress}
+                    disabled
+                    style={{
+                      width: "100%",
+                      padding: "12px 16px",
+                      borderRadius: "10px",
+                      border: "1px solid #e2e8f0",
+                      fontSize: 14,
+                      color: "#64748b",
+                      background: "#f8fafc",
+                      cursor: "not-allowed",
+                    }}
+                  />
+                  <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 6 }}>
+                    Email is managed by your authentication provider.
+                  </div>
+                </div>
+
+                {/* Phone Number Input */}
+                <div style={{ marginBottom: 28 }}>
+                  <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                    Phone Number
+                  </label>
+                  <input
+                    type="tel"
+                    value={phoneNumber}
+                    onChange={(e) => setPhoneNumber(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    style={{
+                      width: "100%",
+                      padding: "12px 16px",
+                      borderRadius: "10px",
+                      border: "1px solid #e2e8f0",
+                      fontSize: 14,
+                      color: "#0f172a",
+                      background: "white",
+                      outline: "none",
+                    }}
+                  />
+                  <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 6 }}>
+                    This helps the PrintFlow team and your customers assist you better.
+                  </div>
+                </div>
+
+                {/* Purple Gradient Save Changes Button */}
+                <button
+                  type="submit"
                   style={{
-                    width: 60,
-                    height: 60,
-                    borderRadius: "16px",
-                    background: "var(--pf-accent-gradient, linear-gradient(135deg, #6366f1, #7c3aed))",
-                    color: "white",
-                    display: "flex",
+                    display: "inline-flex",
                     alignItems: "center",
-                    justifyContent: "center",
-                    fontSize: 24,
-                    fontWeight: 800,
-                    boxShadow: "0 8px 20px var(--pf-accent-shadow, rgba(99, 102, 241, 0.3))",
-                    overflow: "hidden",
+                    gap: 8,
+                    padding: "12px 24px",
+                    borderRadius: "12px",
+                    background: "var(--pf-accent-gradient, linear-gradient(135deg, #6366f1, #8b5cf6))",
+                    color: "white",
+                    fontSize: 14,
+                    fontWeight: 700,
+                    border: "none",
+                    cursor: "pointer",
+                    boxShadow: "0 6px 16px var(--pf-accent-shadow, rgba(99, 102, 241, 0.3))",
+                    transition: "opacity 0.15s ease",
                   }}
                 >
-                  {clerkUser?.imageUrl ? (
-                    <img src={clerkUser.imageUrl} alt="Avatar" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                  ) : (
-                    userInitial
-                  )}
-                </div>
-                <div>
-                  <div style={{ fontSize: 16, fontWeight: 800, color: "#0f172a" }}>
-                    {displayName}
+                  <Save size={16} />
+                  Save Changes
+                </button>
+              </form>
+
+              {/* Modern Active Plan & Expiry Card */}
+              {(() => {
+                const allPlans = getSubscriptionPlans().filter((p) => p.active);
+                const matchedPlan =
+                  allPlans.find((p) => p.name.toLowerCase() === activePlanName.toLowerCase()) ||
+                  (isTrial ? allPlans.find((p) => p.isDefault || p.price === 0) : undefined);
+
+                const expiryIso = isTrial
+                  ? authUser?.trialEndsAt || authUser?.subscriptionEndsAt
+                  : authUser?.subscriptionEndsAt || authUser?.trialEndsAt;
+                const expiryLabel = formatExpiryDisplay(expiryIso);
+
+                const isLifetimeVip = subscriptionStatus === "MANUAL" || activePlanName === "Platform SuperAdmin";
+                const cycleDays = isTrial
+                  ? matchedPlan?.trialDays || (daysRemaining > 7 ? 30 : 7)
+                  : matchedPlan?.interval === "YEARLY"
+                    ? 365
+                    : 30;
+                const safeDaysLeft = Math.max(0, daysRemaining);
+                const progressPct = isExpired
+                  ? 0
+                  : isLifetimeVip
+                    ? 100
+                    : Math.min(100, Math.max(6, Math.round((safeDaysLeft / Math.max(cycleDays, 1)) * 100)));
+                const isUrgentExpiry = !isExpired && !isLifetimeVip && safeDaysLeft <= 3;
+
+                const statusBadge = isExpired
+                  ? { label: "Expired · Read-Only", bg: "#fef2f2", border: "#fecaca", text: "#b91c1c", dot: "#ef4444" }
+                  : subscriptionStatus === "MANUAL"
+                    ? { label: "VIP Active", bg: "#f0fdfa", border: "#99f6e4", text: "#0f766e", dot: "#14b8a6" }
+                    : isTrial
+                      ? isUrgentExpiry
+                        ? { label: "Trial Ending Soon", bg: "#fffbeb", border: "#fde68a", text: "#b45309", dot: "#f59e0b" }
+                        : { label: "Free Trial Active", bg: "#eff6ff", border: "#bfdbfe", text: "#1d4ed8", dot: "#3b82f6" }
+                      : isUrgentExpiry
+                        ? { label: "Expiring Soon", bg: "#fffbeb", border: "#fde68a", text: "#b45309", dot: "#f59e0b" }
+                        : { label: "Active", bg: "#ecfdf5", border: "#a7f3d0", text: "#047857", dot: "#10b981" };
+
+                const planRateText = matchedPlan
+                  ? matchedPlan.price === 0
+                    ? `Free (${matchedPlan.trialDays} days)`
+                    : `${formatCurrency(matchedPlan.price)} / ${matchedPlan.interval === "YEARLY" ? "year" : "month"}`
+                  : isTrial
+                    ? "Free Trial"
+                    : "Active Plan";
+
+                const features = matchedPlan?.features?.length
+                  ? matchedPlan.features.slice(0, 4)
+                  : [
+                    "Full Xerox POS & Queue access",
+                    "Customer QR storefront & pickup verification",
+                    "UPI & counter payment tracking",
+                    "Document auto-purge privacy",
+                  ];
+
+                return (
+                  <div
+                    style={{
+                      borderTop: "1px solid #e2e8f0",
+                      paddingTop: 28,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 18,
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <Crown size={20} color="#0f172a" />
+                        <h3 style={{ fontSize: 18, fontWeight: 800, color: "#0f172a", margin: 0 }}>
+                          Subscription &amp; Plan Expiry
+                        </h3>
+                      </div>
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                          padding: "4px 11px",
+                          borderRadius: 999,
+                          background: statusBadge.bg,
+                          border: `1px solid ${statusBadge.border}`,
+                          color: statusBadge.text,
+                          fontSize: 12,
+                          fontWeight: 700,
+                        }}
+                      >
+                        <span style={{ width: 7, height: 7, borderRadius: "50%", background: statusBadge.dot }} />
+                        {statusBadge.label}
+                      </span>
+                    </div>
+
+                    {/* Light, Clean Current Plan Card */}
+                    <div
+                      style={{
+                        borderRadius: 16,
+                        border: isExpired ? "1px solid #fecaca" : "1px solid #e2e8f0",
+                        background: "#ffffff",
+                        overflow: "hidden",
+                        boxShadow: "0 4px 20px rgba(15, 23, 42, 0.04)",
+                      }}
+                    >
+                      <div
+                        style={{
+                          height: 4,
+                          background: isExpired
+                            ? "#ef4444"
+                            : isUrgentExpiry
+                              ? "linear-gradient(90deg, #f59e0b, #ef4444)"
+                              : "var(--pf-accent-gradient, linear-gradient(90deg, #6366f1, #8b5cf6))",
+                        }}
+                      />
+
+                      <div style={{ padding: "22px 24px", display: "flex", flexDirection: "column", gap: 20 }}>
+                        {/* Header Row: Plan Identity + Expiry Date */}
+                        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+                          <div style={{ display: "flex", alignItems: "flex-start", gap: 14, minWidth: 0 }}>
+                            <div
+                              style={{
+                                width: 44,
+                                height: 44,
+                                borderRadius: 12,
+                                background: isExpired ? "#fef2f2" : "var(--pf-accent-light, rgba(99, 102, 241, 0.1))",
+                                border: isExpired ? "1px solid #fecaca" : "1px solid rgba(99, 102, 241, 0.18)",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                color: isExpired ? "#dc2626" : "var(--pf-accent, #6366f1)",
+                                flexShrink: 0,
+                              }}
+                            >
+                              {isExpired ? <Lock size={20} /> : <Sparkles size={20} />}
+                            </div>
+                            <div>
+                              <div style={{ fontSize: 19, fontWeight: 800, color: "#0f172a", letterSpacing: "-0.02em", lineHeight: 1.25 }}>
+                                {activePlanName}
+                              </div>
+                              <div style={{ fontSize: 13, color: "#64748b", marginTop: 3 }}>
+                                {matchedPlan?.description || "Full Xerox queue, counter pickup, and store management."}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div style={{ textAlign: "right", flexShrink: 0 }}>
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                              <Calendar size={12} />
+                              <span>{isExpired ? "Expired On" : isLifetimeVip ? "Validity" : "Expires On"}</span>
+                            </div>
+                            <div style={{ fontSize: 18, fontWeight: 900, color: isExpired || isUrgentExpiry ? "#dc2626" : "#0f172a", marginTop: 2 }}>
+                              {isLifetimeVip ? "No Expiry" : expiryLabel}
+                            </div>
+                            <div style={{ fontSize: 12, fontWeight: 600, color: isExpired || isUrgentExpiry ? "#b91c1c" : "#059669", marginTop: 2 }}>
+                              {isExpired
+                                ? "Read-only until renewed"
+                                : isLifetimeVip
+                                  ? "Unlimited access"
+                                  : safeDaysLeft === 0
+                                    ? "Expires today"
+                                    : safeDaysLeft === 1
+                                      ? "1 day remaining"
+                                      : `${safeDaysLeft} days remaining`}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Slim Unified Cycle Summary + Progress Bar */}
+                        <div
+                          style={{
+                            padding: "16px 18px",
+                            borderRadius: 12,
+                            background: "#f8fafc",
+                            border: "1px solid #f1f5f9",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 14,
+                          }}
+                        >
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 16 }}>
+                            <div>
+                              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                                Billing Rate
+                              </div>
+                              <div style={{ fontSize: 14.5, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
+                                {planRateText}
+                              </div>
+                            </div>
+                            <div>
+                              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                                Access Level
+                              </div>
+                              <div style={{ fontSize: 14.5, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
+                                {isExpired ? "Read-Only Mode" : isTrial ? "Full Trial Access" : "Full POS Access"}
+                              </div>
+                            </div>
+                            <div>
+                              <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                                Cycle Window
+                              </div>
+                              <div style={{ fontSize: 14.5, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
+                                {isLifetimeVip
+                                  ? "Lifetime / Admin"
+                                  : isTrial
+                                    ? `${cycleDays}-Day Starter Trial`
+                                    : matchedPlan?.interval === "YEARLY"
+                                      ? "Annual Billing"
+                                      : "Monthly Billing"}
+                              </div>
+                            </div>
+                          </div>
+
+                          {!isLifetimeVip && (
+                            <div>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, fontWeight: 600, color: "#475569", marginBottom: 6 }}>
+                                <span>Remaining plan validity</span>
+                                <span style={{ fontWeight: 700, color: "#0f172a" }}>
+                                  {isExpired ? "0 days left" : `${safeDaysLeft} of ${cycleDays} days (${progressPct}%)`}
+                                </span>
+                              </div>
+                              <div style={{ height: 6, borderRadius: 999, background: "#e2e8f0", overflow: "hidden" }}>
+                                <div
+                                  style={{
+                                    height: "100%",
+                                    width: `${progressPct}%`,
+                                    borderRadius: 999,
+                                    background: isExpired
+                                      ? "#ef4444"
+                                      : isUrgentExpiry
+                                        ? "linear-gradient(90deg, #f59e0b, #ef4444)"
+                                        : "var(--pf-accent-gradient, linear-gradient(90deg, #6366f1, #8b5cf6))",
+                                    transition: "width 0.3s ease",
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Included Features Grid (Clean, No Extra Box) */}
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px 24px" }}>
+                          {features.map((feat) => (
+                            <div key={feat} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 500, color: "#334155" }}>
+                              <CheckCircle2 size={16} color="#10b981" style={{ flexShrink: 0 }} />
+                              <span>{feat}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <div style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>
-                    {emailAddress}
-                  </div>
-                </div>
-              </div>
-
-              {/* Display Name Input */}
-              <div style={{ marginBottom: 20 }}>
-                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
-                  Display Name
-                </label>
-                <input
-                  type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    borderRadius: "10px",
-                    border: "1px solid #e2e8f0",
-                    fontSize: 14,
-                    color: "#0f172a",
-                    background: "white",
-                    outline: "none",
-                  }}
-                  required
-                />
-              </div>
-
-              {/* Email Address Input */}
-              <div style={{ marginBottom: 20 }}>
-                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
-                  Email Address
-                </label>
-                <input
-                  type="email"
-                  value={emailAddress}
-                  disabled
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    borderRadius: "10px",
-                    border: "1px solid #e2e8f0",
-                    fontSize: 14,
-                    color: "#64748b",
-                    background: "#f8fafc",
-                    cursor: "not-allowed",
-                  }}
-                />
-                <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 6 }}>
-                  Email is managed by your authentication provider.
-                </div>
-              </div>
-
-              {/* Phone Number Input */}
-              <div style={{ marginBottom: 28 }}>
-                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
-                  Phone Number
-                </label>
-                <input
-                  type="tel"
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  placeholder="+91 98765 43210"
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    borderRadius: "10px",
-                    border: "1px solid #e2e8f0",
-                    fontSize: 14,
-                    color: "#0f172a",
-                    background: "white",
-                    outline: "none",
-                  }}
-                />
-                <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 6 }}>
-                  This helps the PrintFlow team and your customers assist you better.
-                </div>
-              </div>
-
-              {/* Purple Gradient Save Changes Button */}
-              <button
-                type="submit"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "12px 24px",
-                  borderRadius: "12px",
-                  background: "var(--pf-accent-gradient, linear-gradient(135deg, #6366f1, #8b5cf6))",
-                  color: "white",
-                  fontSize: 14,
-                  fontWeight: 700,
-                  border: "none",
-                  cursor: "pointer",
-                  boxShadow: "0 6px 16px var(--pf-accent-shadow, rgba(99, 102, 241, 0.3))",
-                  transition: "opacity 0.15s ease",
-                }}
-              >
-                <Save size={16} />
-                Save Changes
-              </button>
-            </form>
+                );
+              })()}
+            </div>
           )}
 
           {/* TAB 2: SECURITY (Change Password) */}
@@ -1784,7 +2048,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
                         type="radio"
                         name="retentionPolicy"
                         checked={isSelected}
-                        onChange={() => {}}
+                        onChange={() => { }}
                         style={{ marginTop: 3, cursor: "pointer", accentColor: "var(--pf-accent, #6366f1)" }}
                       />
                       <div style={{ flex: 1 }}>

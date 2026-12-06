@@ -17,6 +17,7 @@ type Tab = "home" | "orders" | "upload" | "profile";
 
 export function CustomerApp() {
   const [activeTab, setActiveTab] = useState<Tab>("home");
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [showNotifications, setShowNotifications] = useState(false);
   const { user } = useAuth();
   const { getUnreadCount } = useOrderStore();
@@ -76,11 +77,35 @@ export function CustomerApp() {
   const renderContent = () => {
     switch (activeTab) {
       case "home":
-        return <CustomerHome onNavigate={setActiveTab} />;
+        return (
+          <CustomerHome
+            onNavigate={(tab) => {
+              if (tab !== "orders") setSelectedOrderId(null);
+              setActiveTab(tab);
+            }}
+            onSelectOrder={(order) => {
+              setSelectedOrderId(order.id);
+              setActiveTab("orders");
+            }}
+          />
+        );
       case "orders":
-        return <CustomerOrders />;
+        return (
+          <CustomerOrders
+            initialOrderId={selectedOrderId}
+            onClearInitialOrder={() => setSelectedOrderId(null)}
+          />
+        );
       case "upload":
-        return <UploadFlow onBack={() => setActiveTab("home")} onNavigateToOrders={() => setActiveTab("orders")} />;
+        return (
+          <UploadFlow
+            onBack={() => setActiveTab("home")}
+            onNavigateToOrders={() => {
+              setSelectedOrderId(null);
+              setActiveTab("orders");
+            }}
+          />
+        );
       case "profile":
         return <CustomerProfile />;
     }
@@ -155,7 +180,10 @@ export function CustomerApp() {
       {showNotifications && (
         <NotificationsPanel
           onClose={() => setShowNotifications(false)}
-          onSelectOrder={() => setActiveTab("orders")}
+          onSelectOrder={(orderId) => {
+            setSelectedOrderId(orderId || null);
+            setActiveTab("orders");
+          }}
         />
       )}
 

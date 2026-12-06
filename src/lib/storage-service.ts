@@ -12,9 +12,47 @@ import {
 import { storage } from "./firebase";
 import type { OrderFile } from "./types";
 
+const MAX_INLINE_PREVIEW_BYTES = 400 * 1024; // 400 KB cap so Firestore documents stay well under 1 MB
+
+function readFileAsDataUrl(file: File): Promise<string | null> {
+  return new Promise((resolve) => {
+    if (typeof FileReader === "undefined" || file.size > MAX_INLINE_PREVIEW_BYTES) {
+      resolve(null);
+      return;
+    }
+    try {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function buildFallbackUrl(file: File): Promise<string> {
+  const dataUrl = await readFileAsDataUrl(file);
+  if (dataUrl) return dataUrl;
+  return URL.createObjectURL(file);
+}
+
+/**
+ * Resolves a Firebase Storage download URL for a stored path, or returns null if unavailable.
+ */
+export async function resolveStorageDownloadUrl(storagePath?: string): Promise<string | null> {
+  if (!storagePath) return null;
+  try {
+    const storageRef = ref(storage, storagePath);
+    return await getDownloadURL(storageRef);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Uploads a document file to Firebase Storage under `orders/{orderNumber}/{fileName}`.
- * Falls back to a local object URL if offline or if storage is unreachable.
+ * Falls back to an inline data URL (for <= 400 KB) or local object URL if offline or blocked.
  */
 export async function uploadDocumentToStorage(
   orderNumber: string,
@@ -36,6 +74,21 @@ export async function uploadDocumentToStorage(
     });
 
     return await new Promise((resolve) => {
+      let settled = false;
+      const finishFallback = async () => {
+        if (settled) return;
+        settled = true;
+        const fallbackUrl = await buildFallbackUrl(file);
+        resolve({ storagePath, downloadUrl: fallbackUrl });
+      };
+
+      const timeoutId = setTimeout(() => {
+        try {
+          uploadTask.cancel();
+        } catch {}
+        void finishFallback();
+      }, 8000);
+
       uploadTask.on(
         "state_changed",
         (snapshot) => {
@@ -47,29 +100,30 @@ export async function uploadDocumentToStorage(
           }
         },
         (error) => {
+          clearTimeout(timeoutId);
           console.warn(
-            `Firebase Storage upload failed for ${file.name}, using local blob fallback:`,
+            `Firebase Storage upload failed for ${file.name}, using local fallback:`,
             error
           );
-          // Fallback to local object URL so user flow is never blocked
-          const localUrl = URL.createObjectURL(file);
-          resolve({ storagePath, downloadUrl: localUrl });
+          void finishFallback();
         },
         async () => {
+          clearTimeout(timeoutId);
+          if (settled) return;
           try {
             const downloadUrl = await getDownloadURL(uploadTask.snapshot.ref);
+            settled = true;
             resolve({ storagePath, downloadUrl });
           } catch {
-            const localUrl = URL.createObjectURL(file);
-            resolve({ storagePath, downloadUrl: localUrl });
+            void finishFallback();
           }
         }
       );
     });
   } catch (error) {
     console.warn("Storage upload exception, using local fallback:", error);
-    const localUrl = URL.createObjectURL(file);
-    return { storagePath, downloadUrl: localUrl };
+    const fallbackUrl = await buildFallbackUrl(file);
+    return { storagePath, downloadUrl: fallbackUrl };
   }
 }
 

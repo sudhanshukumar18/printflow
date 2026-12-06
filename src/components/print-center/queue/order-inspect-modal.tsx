@@ -23,9 +23,12 @@ import {
   Phone,
   Sparkles,
   XCircle,
+  ExternalLink,
+  Loader2,
 } from "lucide-react";
 import type { PrintOrder, OrderItem, OrderStatus } from "@/lib/types";
 import { formatCurrency, formatDate } from "@/lib/utils";
+import { resolveStorageDownloadUrl } from "@/lib/storage-service";
 import {
   ORDER_STATUS_LABELS,
   PAPER_SIZE_LABELS,
@@ -67,7 +70,13 @@ export function OrderInspectModal({
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const [showPrintConfirm, setShowPrintConfirm] = useState(false);
   const [selectedPrinter, setSelectedPrinter] = useState("HP LaserJet 4050");
-  const [activePreview, setActivePreview] = useState<{ name: string; url?: string; mime?: string } | null>(null);
+  const [activePreview, setActivePreview] = useState<{
+    name: string;
+    url?: string;
+    mime?: string;
+    storagePath?: string;
+    loading?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -119,6 +128,7 @@ export function OrderInspectModal({
             copies: item.copies || copies,
             url: matchedFile?.fileUrl,
             mime: matchedFile?.fileType || item.mimeType,
+            storagePath: matchedFile?.storagePath,
           };
         })
       : (order.files || []).map((f, idx) => ({
@@ -128,6 +138,7 @@ export function OrderInspectModal({
           copies,
           url: f.fileUrl,
           mime: f.fileType,
+          storagePath: f.storagePath,
         }));
 
   const totalFiles = displayFiles.length || 1;
@@ -168,17 +179,38 @@ ${displayFiles
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleDownloadFile = (file: { name: string; url?: string }) => {
+  const handleOpenPreview = async (file: { name: string; url?: string; mime?: string; storagePath?: string }) => {
     if (file.url) {
+      setActivePreview({ name: file.name, url: file.url, mime: file.mime, storagePath: file.storagePath, loading: false });
+      return;
+    }
+
+    if (file.storagePath) {
+      setActivePreview({ name: file.name, mime: file.mime, storagePath: file.storagePath, loading: true });
+      const resolvedUrl = await resolveStorageDownloadUrl(file.storagePath);
+      setActivePreview((prev) =>
+        prev && prev.name === file.name
+          ? { ...prev, url: resolvedUrl || undefined, loading: false }
+          : prev
+      );
+      return;
+    }
+
+    setActivePreview({ name: file.name, mime: file.mime, loading: false });
+  };
+
+  const handleDownloadFile = async (file: { name: string; url?: string; storagePath?: string }) => {
+    const resolvedUrl = file.url || (file.storagePath ? await resolveStorageDownloadUrl(file.storagePath) : null);
+    if (resolvedUrl) {
       const a = document.createElement("a");
-      a.href = file.url;
+      a.href = resolvedUrl;
       a.download = file.name;
       a.target = "_blank";
       a.rel = "noopener noreferrer";
       a.click();
       return;
     }
-    setDownloadNotice(`File "${file.name}" is stored locally in preview mode.`);
+    setDownloadNotice(`File "${file.name}" has no cloud download URL stored for this order.`);
     setTimeout(() => setDownloadNotice(null), 2800);
   };
 
@@ -533,7 +565,7 @@ ${displayFiles
                   <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
                     <button
                       type="button"
-                      onClick={() => setActivePreview({ name: file.name, url: file.url, mime: file.mime })}
+                      onClick={() => void handleOpenPreview(file)}
                       style={{
                         display: "inline-flex",
                         alignItems: "center",
@@ -553,7 +585,7 @@ ${displayFiles
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDownloadFile(file)}
+                      onClick={() => void handleDownloadFile(file)}
                       style={{
                         display: "inline-flex",
                         alignItems: "center",
@@ -1142,121 +1174,242 @@ ${displayFiles
       )}
 
       {/* File Preview Modal */}
-      {activePreview && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 100020,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: "rgba(15, 23, 42, 0.72)",
-            backdropFilter: "blur(4px)",
-            padding: 16,
-          }}
-          onClick={(e) => {
-            e.stopPropagation();
-            setActivePreview(null);
-          }}
-        >
+      {activePreview && (() => {
+        const previewUrl = activePreview.url;
+        const isImagePreview = Boolean(
+          previewUrl &&
+            (/\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(activePreview.name) ||
+              activePreview.mime?.startsWith("image/") ||
+              previewUrl.startsWith("data:image/"))
+        );
+        const isPdfPreview = Boolean(
+          previewUrl &&
+            (/\.pdf$/i.test(activePreview.name) ||
+              activePreview.mime === "application/pdf" ||
+              previewUrl.startsWith("data:application/pdf"))
+        );
+
+        return (
           <div
-            className="pf-animate-in"
             style={{
-              width: "100%",
-              maxWidth: 520,
-              background: "#ffffff",
-              borderRadius: 18,
-              padding: 22,
-              border: "1px solid #e2e8f0",
-              boxShadow: "0 24px 50px rgba(15, 23, 42, 0.35)",
-              textAlign: "center",
+              position: "fixed",
+              inset: 0,
+              zIndex: 100020,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: "rgba(15, 23, 42, 0.74)",
+              backdropFilter: "blur(6px)",
+              padding: 16,
             }}
-            onClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              setActivePreview(null);
+            }}
           >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
-              <span style={{ fontSize: 14, fontWeight: 800, color: "#0f172a", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {activePreview.name}
-              </span>
-              <button
-                type="button"
-                onClick={() => setActivePreview(null)}
-                style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 8,
-                  border: "1px solid #e2e8f0",
-                  background: "#f8fafc",
-                  color: "#475569",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  cursor: "pointer",
-                }}
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            {activePreview.url && /\.(png|jpe?g|webp|gif)$/i.test(activePreview.name) ? (
-              <div
-                style={{
-                  background: "#f8fafc",
-                  border: "1px solid #e2e8f0",
-                  borderRadius: 12,
-                  padding: 12,
-                  marginBottom: 16,
-                  maxHeight: 340,
-                  overflow: "hidden",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={activePreview.url}
-                  alt={activePreview.name}
-                  style={{ maxWidth: "100%", maxHeight: 310, objectFit: "contain", borderRadius: 8 }}
-                />
-              </div>
-            ) : (
-              <div
-                style={{
-                  padding: "28px 18px",
-                  background: "#f8fafc",
-                  border: "1px solid #e2e8f0",
-                  borderRadius: 12,
-                  marginBottom: 16,
-                }}
-              >
-                <FileText size={42} color="#2563eb" style={{ margin: "0 auto 10px" }} />
-                <div style={{ fontSize: 13, fontWeight: 600, color: "#475569" }}>
-                  Ready for {PAPER_SIZE_LABELS[paperSize]} • {COLOR_MODE_LABELS[colorMode]} • {SIDES_LABELS[sides]}
-                </div>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setActivePreview(null)}
+            <div
+              className="pf-animate-in"
               style={{
                 width: "100%",
-                padding: "9px 16px",
-                borderRadius: 10,
+                maxWidth: isPdfPreview ? 720 : 560,
+                background: "#ffffff",
+                borderRadius: 18,
+                padding: 20,
                 border: "1px solid #e2e8f0",
-                background: "#f8fafc",
-                color: "#0f172a",
-                fontSize: 13,
-                fontWeight: 700,
-                cursor: "pointer",
+                boxShadow: "0 24px 50px rgba(15, 23, 42, 0.35)",
+                textAlign: "center",
               }}
+              onClick={(e) => e.stopPropagation()}
             >
-              Close Preview
-            </button>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
+                <span style={{ fontSize: 14.5, fontWeight: 800, color: "#0f172a", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {activePreview.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActivePreview(null)}
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 9,
+                    border: "1px solid #e2e8f0",
+                    background: "#f8fafc",
+                    color: "#475569",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                    flexShrink: 0,
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {activePreview.loading ? (
+                <div
+                  style={{
+                    padding: "48px 18px",
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 12,
+                    marginBottom: 16,
+                    color: "#475569",
+                  }}
+                >
+                  <Loader2 size={28} color="#2563eb" style={{ margin: "0 auto 10px", animation: "spin 1s linear infinite" }} />
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>Loading document preview...</div>
+                </div>
+              ) : isImagePreview && previewUrl ? (
+                <div
+                  style={{
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 12,
+                    padding: 12,
+                    marginBottom: 16,
+                    maxHeight: "65vh",
+                    overflow: "auto",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={previewUrl}
+                    alt={activePreview.name}
+                    style={{ maxWidth: "100%", maxHeight: "60vh", objectFit: "contain", borderRadius: 8 }}
+                  />
+                </div>
+              ) : isPdfPreview && previewUrl ? (
+                <div
+                  style={{
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 12,
+                    overflow: "hidden",
+                    marginBottom: 16,
+                    height: "62vh",
+                    minHeight: 380,
+                  }}
+                >
+                  <iframe
+                    src={previewUrl}
+                    title={activePreview.name}
+                    style={{ width: "100%", height: "100%", border: "none", background: "#ffffff" }}
+                  />
+                </div>
+              ) : previewUrl ? (
+                <div
+                  style={{
+                    padding: "28px 18px",
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 12,
+                    marginBottom: 16,
+                  }}
+                >
+                  <FileText size={40} color="#2563eb" style={{ margin: "0 auto 10px" }} />
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0f172a", marginBottom: 4 }}>
+                    Office Document Attached
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "#64748b" }}>
+                    Use Download below to open and print in Word / PowerPoint ({PAPER_SIZE_LABELS[paperSize]} • {COLOR_MODE_LABELS[colorMode]}).
+                  </div>
+                </div>
+              ) : (
+                <div
+                  style={{
+                    padding: "28px 18px",
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 12,
+                    marginBottom: 16,
+                  }}
+                >
+                  <FileText size={40} color="#94a3b8" style={{ margin: "0 auto 10px" }} />
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0f172a", marginBottom: 4 }}>
+                    Preview unavailable for this order
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "#64748b", lineHeight: 1.5 }}>
+                    No stored file link was attached to this order (it may have been created before cloud upload sync or already purged).
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: "flex", gap: 10 }}>
+                {previewUrl && (
+                  <>
+                    <a
+                      href={previewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        flex: 1,
+                        padding: "9px 14px",
+                        borderRadius: 10,
+                        border: "1px solid #e2e8f0",
+                        background: "#ffffff",
+                        color: "#0f172a",
+                        fontSize: 13,
+                        fontWeight: 700,
+                        textDecoration: "none",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 6,
+                      }}
+                    >
+                      <ExternalLink size={14} />
+                      <span>Open</span>
+                    </a>
+                    <a
+                      href={previewUrl}
+                      download={activePreview.name}
+                      style={{
+                        flex: 1,
+                        padding: "9px 14px",
+                        borderRadius: 10,
+                        border: "none",
+                        background: "var(--pf-accent-gradient, linear-gradient(135deg, #2563eb, #4f46e5))",
+                        color: "#ffffff",
+                        fontSize: 13,
+                        fontWeight: 700,
+                        textDecoration: "none",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 6,
+                      }}
+                    >
+                      <Download size={14} />
+                      <span>Download</span>
+                    </a>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActivePreview(null)}
+                  style={{
+                    flex: previewUrl ? 0.8 : 1,
+                    padding: "9px 16px",
+                    borderRadius: 10,
+                    border: "1px solid #e2e8f0",
+                    background: "#f8fafc",
+                    color: "#0f172a",
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 

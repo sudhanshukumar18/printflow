@@ -178,6 +178,39 @@ export async function createOrderOnServer(
 
   const db = getAdminDb();
   if (db) {
+    // Idempotency guard: prevent duplicate server orders for the same (shopId, orderNumber)
+    const existingSnap = await db
+      .collection("orders")
+      .where("orderNumber", "==", orderNumber)
+      .where("printCenterId", "==", shopId)
+      .limit(1)
+      .get();
+
+    if (!existingSnap.empty) {
+      const existingDoc = existingSnap.docs[0];
+      const existingOrder = existingDoc.data() as PrintOrder;
+      const updates: Record<string, unknown> = {
+        trackingTokenHash,
+        updatedAt: now,
+      };
+      // Ensure existing order never stays at ₹0 when quote has a valid positive total
+      if ((!existingOrder.totalAmount || existingOrder.totalAmount <= 0) && quote.breakdown.total > 0) {
+        updates.totalAmount = quote.breakdown.total;
+        updates.subtotal = quote.breakdown.printingSubtotal;
+        updates.serviceTotal = quote.breakdown.serviceTotal;
+        updates.pricing = orderData.pricing;
+      }
+      // Attach any newly uploaded file URLs if missing on existing record
+      if (orderData.files?.some((f) => f.fileUrl) && !existingOrder.files?.some((f) => f.fileUrl)) {
+        updates.files = orderData.files;
+      }
+      await existingDoc.ref.update(updates);
+      return {
+        order: { ...existingOrder, ...updates } as PrintOrder,
+        trackingToken: rawTrackingToken,
+      };
+    }
+
     await db.collection("orders").doc(orderId).set(orderData);
   }
 
@@ -265,7 +298,7 @@ export async function updateOrderStatusOnServer(params: {
   }
 
   const now = new Date().toISOString();
-  const updateFields: Record<string, unknown> = {
+  const updateFields: Record<string, any> = {
     status: newStatus,
     updatedAt: now,
   };
@@ -335,7 +368,7 @@ export async function verifyOrderPaymentOnServer(params: {
   }
 
   const now = new Date().toISOString();
-  const updateFields: Record<string, unknown> = {
+  const updateFields: Record<string, any> = {
     paymentStatus,
     paymentVerifiedAt: now,
     paymentVerifiedBy: userId,
@@ -400,7 +433,7 @@ export async function submitPaymentEvidenceOnServer(params: {
   }
 
   const now = new Date().toISOString();
-  const updateFields: Record<string, unknown> = {
+  const updateFields: Record<string, any> = {
     updatedAt: now,
     "payment.evidenceSubmittedAt": now,
   };

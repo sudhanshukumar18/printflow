@@ -1,9 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
-import { X, ChevronLeft, ChevronRight, FileText, Image as ImageIcon, ExternalLink } from "lucide-react";
+import React, { useState, useEffect, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { X, ChevronLeft, ChevronRight, FileText } from "lucide-react";
 import type { UploadFile } from "@/lib/types";
 import { formatFileSize } from "@/lib/utils";
+
+const emptySubscribe = () => () => {};
 
 interface DocumentPreviewModalProps {
   file: UploadFile | null;
@@ -12,16 +15,38 @@ interface DocumentPreviewModalProps {
 }
 
 export function DocumentPreviewModal({ file, isOpen, onClose }: DocumentPreviewModalProps) {
+  const isClient = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
   const [currentPage, setCurrentPage] = useState(1);
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
 
-  if (!isOpen || !file) return null;
+  useEffect(() => {
+    if (!isOpen || !file?.file) {
+      return;
+    }
+    const createdUrl = URL.createObjectURL(file.file);
+    const frameId = requestAnimationFrame(() => {
+      setObjectUrl(createdUrl);
+      setCurrentPage(1);
+    });
+    return () => {
+      cancelAnimationFrame(frameId);
+      URL.revokeObjectURL(createdUrl);
+      setObjectUrl(null);
+    };
+  }, [isOpen, file]);
+
+  if (!isClient || !isOpen || !file) return null;
 
   const totalPages = file.pageCount || 1;
   const isImage = file.type.startsWith("image/") || /\.(jpe?g|png|webp|gif)$/i.test(file.name);
   const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-  const fileUrl = file.file ? URL.createObjectURL(file.file) : null;
+  const fileUrl = objectUrl || file.fileUrl || null;
 
-  return (
+  return createPortal(
     <div
       style={{
         position: "fixed",
@@ -219,6 +244,7 @@ export function DocumentPreviewModal({ file, isOpen, onClose }: DocumentPreviewM
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

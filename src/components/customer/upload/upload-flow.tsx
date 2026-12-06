@@ -2,8 +2,8 @@
 
 import React, { useState, useRef, useCallback } from "react";
 import {
-  Upload, X, FileText, Image as ImageIcon, ArrowLeft, ArrowRight,
-  File, CheckCircle, AlertCircle, Trash2, Eye, Plus,
+  Upload, FileText, Image as ImageIcon, ArrowLeft, ArrowRight,
+  CheckCircle, AlertCircle, Trash2, Eye, Plus, ShieldCheck, Layers, Sparkles, X,
 } from "lucide-react";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { formatFileSize } from "@/lib/utils";
@@ -22,6 +22,7 @@ type FlowStep = "upload" | "configure" | "checkout";
 export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
   const [step, setStep] = useState<FlowStep>("upload");
   const [isDragging, setIsDragging] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [previewingFile, setPreviewingFile] = useState<UploadFile | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { uploadFiles, addUploadFile, removeUploadFile, setUploadProgress, setUploadComplete } = useOrderStore();
@@ -93,10 +94,11 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
   );
 
   const handleFiles = useCallback((files: FileList | File[]) => {
+    setUploadError(null);
     Array.from(files).forEach((file) => {
       const error = validateFile(file);
       if (error) {
-        alert(error);
+        setUploadError(error);
         return;
       }
       addUploadFile(file);
@@ -173,56 +175,306 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
     );
   }
 
+  const totalPages = uploadFiles.reduce((sum, f) => sum + (f.pageCount || 1), 0);
+
   return (
-    <div style={{ paddingTop: 8, paddingBottom: 24 }}>
+    <div className="pf-upload-page" style={{ paddingTop: 8, paddingBottom: 32, maxWidth: 720, margin: "0 auto", width: "100%" }}>
+      <style>{`
+        .pf-upload-trust-grid {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 10px;
+          margin-top: 16px;
+        }
+        .pf-upload-file-row {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+        }
+        .pf-upload-file-actions {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-shrink: 0;
+        }
+        .pf-upload-action-bar {
+          display: flex;
+          gap: 10px;
+          margin-top: 16px;
+        }
+        @media (max-width: 600px) {
+          .pf-upload-trust-grid {
+            grid-template-columns: 1fr;
+          }
+          .pf-upload-file-row {
+            flex-wrap: wrap;
+          }
+          .pf-upload-file-actions {
+            width: 100%;
+            justify-content: flex-end;
+            padding-top: 8px;
+            border-top: 1px solid rgba(226, 232, 240, 0.7);
+          }
+          .pf-upload-action-bar {
+            flex-direction: column-reverse;
+            position: sticky;
+            bottom: 76px;
+            z-index: 15;
+            background: rgba(255, 255, 255, 0.92);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            padding: 12px;
+            border-radius: 16px;
+            border: 1px solid rgba(226, 232, 240, 0.9);
+            box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+          }
+        }
+      `}</style>
+
+      {/* Hidden native file input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept=".pdf,.doc,.docx,.ppt,.pptx,.jpg,.jpeg,.png"
+        onChange={handleFileSelect}
+        style={{ display: "none" }}
+      />
+
       {/* Header */}
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
-        <button className="pf-btn pf-btn-ghost pf-btn-icon" onClick={onBack}>
-          <ArrowLeft size={20} />
-        </button>
-        <div>
-          <h1 style={{ fontSize: 20, fontWeight: 700 }}>Upload Documents</h1>
-          <p style={{ fontSize: 13, color: "var(--pf-text-tertiary)" }}>
-            PDF, DOC, DOCX, PPT, PPTX, JPG, PNG
-          </p>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <button
+            type="button"
+            className="pf-btn pf-btn-ghost pf-btn-icon"
+            onClick={onBack}
+            aria-label="Go back"
+            style={{ width: 40, height: 40, borderRadius: 12, background: "rgba(255,255,255,0.85)", border: "1px solid #e2e8f0" }}
+          >
+            <ArrowLeft size={19} />
+          </button>
+          <div>
+            <h1 style={{ fontSize: 21, fontWeight: 800, color: "#0f172a", margin: 0, letterSpacing: "-0.02em" }}>
+              Upload Documents
+            </h1>
+            <p style={{ fontSize: 12.5, color: "#64748b", margin: "2px 0 0 0" }}>
+              PDF, Word, PowerPoint, or images up to 50 MB
+            </p>
+          </div>
+        </div>
+
+        {/* Compact 3-Step Flow Pill */}
+        <div
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "5px 10px",
+            borderRadius: 999,
+            background: "rgba(255, 255, 255, 0.9)",
+            border: "1px solid #e2e8f0",
+            fontSize: 11.5,
+            fontWeight: 700,
+            color: "#64748b",
+          }}
+        >
+          <span style={{ color: "var(--pf-accent, #4f46e5)", fontWeight: 800 }}>1. Upload</span>
+          <span>→</span>
+          <span>2. Settings</span>
+          <span>→</span>
+          <span>3. Pay</span>
         </div>
       </div>
 
-      {/* Upload Zone */}
+      {/* Inline Validation Error */}
+      {uploadError && (
+        <div
+          className="pf-animate-in"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            padding: "11px 14px",
+            borderRadius: 12,
+            background: "#fef2f2",
+            border: "1px solid #fecaca",
+            color: "#b91c1c",
+            fontSize: 13,
+            fontWeight: 600,
+            marginBottom: 14,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <AlertCircle size={16} style={{ flexShrink: 0 }} />
+            <span>{uploadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setUploadError(null)}
+            style={{ background: "transparent", border: "none", color: "#b91c1c", cursor: "pointer", padding: 4, display: "flex" }}
+            aria-label="Dismiss error"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
+      {/* Upload Dropzone */}
       <div
+        role="button"
+        tabIndex={0}
         className={`pf-upload-zone ${isDragging ? "pf-upload-zone-active" : ""} pf-animate-in`}
         onDrop={handleDrop}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onClick={() => fileInputRef.current?.click()}
-        style={{ marginBottom: 20 }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            fileInputRef.current?.click();
+          }
+        }}
+        style={{
+          marginBottom: 18,
+          background: isDragging ? "var(--pf-accent-light, rgba(99, 102, 241, 0.08))" : "rgba(255, 255, 255, 0.9)",
+          border: isDragging
+            ? "2px solid var(--pf-accent, #6366f1)"
+            : "2px dashed rgba(148, 163, 184, 0.55)",
+          borderRadius: 20,
+          padding: uploadFiles.length > 0 ? "22px 18px" : "34px 20px",
+          boxShadow: "0 8px 30px -12px rgba(15, 23, 42, 0.08)",
+        }}
       >
-        <div style={{
-          width: 56, height: 56, borderRadius: "var(--pf-radius-xl)",
-          background: "rgba(59, 130, 246, 0.08)",
-          display: "flex", alignItems: "center", justifyContent: "center",
-          marginBottom: 4,
-        }}>
-          <Upload size={24} style={{ color: "var(--pf-blue-500)" }} />
+        <div
+          style={{
+            width: uploadFiles.length > 0 ? 48 : 60,
+            height: uploadFiles.length > 0 ? 48 : 60,
+            borderRadius: 16,
+            background: "var(--pf-accent-light, rgba(99, 102, 241, 0.1))",
+            border: "1px solid rgba(99, 102, 241, 0.16)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: "var(--pf-accent, #6366f1)",
+          }}
+        >
+          <Upload size={uploadFiles.length > 0 ? 22 : 26} strokeWidth={2.2} />
         </div>
-        <p style={{ fontSize: 15, fontWeight: 600, color: "var(--pf-text-primary)" }}>
-          Tap to select files
-        </p>
-        <p style={{ fontSize: 13, color: "var(--pf-text-tertiary)" }}>
-          or drag and drop here
-        </p>
-        <p style={{ fontSize: 12, color: "var(--pf-text-tertiary)", marginTop: 4 }}>
-          Max 50 MB per file
-        </p>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept=".pdf,.doc,.docx,.ppt,.pptx,.jpg,.jpeg,.png"
-          onChange={handleFileSelect}
-        />
+        <div>
+          <p style={{ fontSize: 16, fontWeight: 800, color: "#0f172a", margin: "0 0 4px 0" }}>
+            {uploadFiles.length > 0 ? "Add more documents" : "Tap to choose files to print"}
+          </p>
+          <p style={{ fontSize: 13, color: "#64748b", margin: 0 }}>
+            or drag &amp; drop PDFs, docs, slides, or photos here
+          </p>
+        </div>
+
+        {/* Supported format chips */}
+        {uploadFiles.length === 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 6, marginTop: 2 }}>
+            {["PDF", "DOCX", "PPTX", "JPG / PNG", "Max 50 MB"].map((tag) => (
+              <span
+                key={tag}
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: "#475569",
+                  background: "#f1f5f9",
+                  border: "1px solid #e2e8f0",
+                  padding: "3px 9px",
+                  borderRadius: 999,
+                }}
+              >
+                {tag}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            fileInputRef.current?.click();
+          }}
+          className="pf-btn pf-btn-primary"
+          style={{
+            marginTop: 4,
+            minHeight: 44,
+            padding: "10px 20px",
+            borderRadius: 12,
+            fontSize: 14,
+            fontWeight: 700,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          <Plus size={17} />
+          <span>{uploadFiles.length > 0 ? "Select More Files" : "Browse Device Files"}</span>
+        </button>
       </div>
+
+      {/* Reassurance Strip (Shown before files are added) */}
+      {uploadFiles.length === 0 && (
+        <div className="pf-upload-trust-grid pf-animate-in">
+          <div
+            style={{
+              padding: "12px 14px",
+              borderRadius: 14,
+              background: "rgba(255, 255, 255, 0.85)",
+              border: "1px solid #e2e8f0",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+            }}
+          >
+            <Layers size={18} color="var(--pf-accent, #6366f1)" style={{ flexShrink: 0 }} />
+            <div>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: "#0f172a" }}>Auto Page Count</div>
+              <div style={{ fontSize: 11.5, color: "#64748b" }}>Instant page &amp; price preview</div>
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: "12px 14px",
+              borderRadius: 14,
+              background: "rgba(255, 255, 255, 0.85)",
+              border: "1px solid #e2e8f0",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+            }}
+          >
+            <Sparkles size={18} color="#0284c7" style={{ flexShrink: 0 }} />
+            <div>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: "#0f172a" }}>Multi-File Batch</div>
+              <div style={{ fontSize: 11.5, color: "#64748b" }}>Different settings per file</div>
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: "12px 14px",
+              borderRadius: 14,
+              background: "rgba(255, 255, 255, 0.85)",
+              border: "1px solid #e2e8f0",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+            }}
+          >
+            <ShieldCheck size={18} color="#059669" style={{ flexShrink: 0 }} />
+            <div>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: "#0f172a" }}>Private &amp; Auto-Purged</div>
+              <div style={{ fontSize: 11.5, color: "#64748b" }}>Deleted after collection</div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Uploaded Files */}
       {uploadFiles.length > 0 && (
@@ -233,16 +485,17 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
               justifyContent: "space-between",
               alignItems: "center",
               marginBottom: 12,
+              gap: 8,
             }}
           >
-            <h2 style={{ fontSize: 14, fontWeight: 700, color: "var(--pf-text-secondary)" }}>
-              {uploadFiles.length} {uploadFiles.length === 1 ? "file" : "files"} selected
+            <h2 style={{ fontSize: 14, fontWeight: 800, color: "#334155", margin: 0 }}>
+              {uploadFiles.length} {uploadFiles.length === 1 ? "document" : "documents"} ready
             </h2>
             <span
               className="pf-badge pf-badge-blue"
-              style={{ padding: "4px 10px", fontSize: 13, fontWeight: 700 }}
+              style={{ padding: "5px 12px", fontSize: 12.5, fontWeight: 800 }}
             >
-              {uploadFiles.reduce((sum, f) => sum + (f.pageCount || 1), 0)} pages total
+              {totalPages} {totalPages === 1 ? "page" : "pages"} total
             </span>
           </div>
 
@@ -251,17 +504,22 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
               <div
                 key={file.id}
                 className="pf-glass-sm"
-                style={{ padding: 14 }}
+                style={{
+                  padding: 14,
+                  background: "rgba(255, 255, 255, 0.94)",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: 14,
+                }}
                 data-file-name={file.name}
                 data-file-id={file.id}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div className="pf-upload-file-row">
                   <div
                     style={{
                       width: 44,
                       height: 44,
-                      borderRadius: "var(--pf-radius-md)",
-                      background: "rgba(59, 130, 246, 0.06)",
+                      borderRadius: 12,
+                      background: file.status === "success" ? "#ecfdf5" : "rgba(59, 130, 246, 0.08)",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -281,7 +539,8 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
                     <p
                       style={{
                         fontSize: 14,
-                        fontWeight: 600,
+                        fontWeight: 700,
+                        color: "#0f172a",
                         overflow: "hidden",
                         textOverflow: "ellipsis",
                         whiteSpace: "nowrap",
@@ -296,8 +555,9 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
                         alignItems: "center",
                         gap: 8,
                         fontSize: 12,
-                        color: "var(--pf-text-tertiary)",
-                        marginTop: 2,
+                        color: "#64748b",
+                        marginTop: 3,
+                        fontWeight: 500,
                       }}
                     >
                       <span>{file.pageCount || 1} {file.pageCount === 1 ? "page" : "pages"}</span>
@@ -314,22 +574,26 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
                   </div>
 
                   {/* Actions: Preview & Remove */}
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                  <div className="pf-upload-file-actions">
                     <button
+                      type="button"
                       className="pf-btn pf-btn-secondary pf-btn-sm"
                       onClick={() => setPreviewingFile(file)}
-                      style={{ padding: "6px 10px", fontSize: 12, display: "flex", alignItems: "center", gap: 4 }}
+                      style={{ minHeight: 38, padding: "6px 12px", fontSize: 12.5, fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 5 }}
                       title="Preview Document"
                     >
                       <Eye size={14} />
-                      Preview
+                      <span>Preview</span>
                     </button>
                     <button
+                      type="button"
                       className="pf-btn pf-btn-ghost pf-btn-icon"
                       onClick={() => removeUploadFile(file.id)}
                       title="Remove file"
+                      aria-label={`Remove ${file.name}`}
+                      style={{ width: 38, height: 38, borderRadius: 10 }}
                     >
-                      <Trash2 size={16} style={{ color: "var(--pf-text-tertiary)" }} />
+                      <Trash2 size={16} style={{ color: "#64748b" }} />
                     </button>
                   </div>
                 </div>
@@ -337,31 +601,34 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
             ))}
           </div>
 
-          {/* Add More Files Button */}
-          <button
-            className="pf-btn pf-btn-secondary pf-btn-full"
-            style={{ marginTop: 12 }}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Plus size={16} />
-            + Add More Files
-          </button>
+          {/* Mobile Sticky / Desktop Row Action Bar */}
+          <div className="pf-upload-action-bar">
+            <button
+              type="button"
+              className="pf-btn pf-btn-secondary"
+              style={{ minHeight: 48, flex: 1, fontSize: 14, fontWeight: 700 }}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Plus size={16} />
+              Add More Files
+            </button>
 
-          {/* Continue Button */}
-          <button
-            className="pf-btn pf-btn-primary pf-btn-full pf-btn-lg"
-            style={{ marginTop: 12 }}
-            disabled={!allUploaded}
-            onClick={() => setStep("configure")}
-          >
-            {allUploaded ? (
-              <>
-                Configure Print <ArrowRight size={18} />
-              </>
-            ) : (
-              "Uploading..."
-            )}
-          </button>
+            <button
+              type="button"
+              className="pf-btn pf-btn-primary"
+              style={{ minHeight: 48, flex: 1.5, fontSize: 15, fontWeight: 800 }}
+              disabled={!allUploaded}
+              onClick={() => setStep("configure")}
+            >
+              {allUploaded ? (
+                <>
+                  Configure Print <ArrowRight size={18} />
+                </>
+              ) : (
+                "Preparing files..."
+              )}
+            </button>
+          </div>
         </div>
       )}
 
