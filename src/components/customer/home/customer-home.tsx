@@ -162,6 +162,8 @@ export function CustomerHome({ onNavigate, onSelectOrder }: CustomerHomeProps) {
       {/* PINNED LIVE ORDER & PICKUP PIN BANNER (Always at top when user has active/ready orders) */}
       {activeOrder && (() => {
         const isReady = activeOrder.status === "READY";
+        const isActionReq = activeOrder.status === "ACTION_REQUIRED";
+        const isCustomerResp = activeOrder.status === "CUSTOMER_RESPONDED";
         const isPrinting = activeOrder.status === "PRINTING" || activeOrder.status === "QUALITY_CHECK";
         const paymentMeta = getPaymentBadgeMeta(activeOrder);
         const orderItems = getOrderItems(activeOrder.id);
@@ -229,7 +231,13 @@ export function CustomerHome({ onNavigate, onSelectOrder }: CustomerHomeProps) {
                     textTransform: "uppercase",
                   }}
                 >
-                  {isReady ? "Ready for Pickup" : "Live Active Order"}
+                  {isReady
+                    ? "Ready for Pickup"
+                    : isActionReq
+                      ? "Action Required — Tap to Fix"
+                      : isCustomerResp
+                        ? "Fix Sent — Under Shop Review"
+                        : "Live Active Order"}
                 </span>
               </div>
 

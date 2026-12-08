@@ -46,6 +46,36 @@ service cloud.firestore {
         resource.data.printCenterId == request.auth.token.shopId ||
         get(/databases/$(database)/documents/shops/$(resource.data.printCenterId)).data.ownerId == request.auth.uid
       );
+
+      // Issue History, File Versions, and Activity Timeline Subcollections
+      // Strictly server-mutated via Admin SDK; reads restricted to authorized shop owner/admin.
+      // Customers access sanitized order issues & versions via tracking-token/Clerk-verified API routes.
+      match /issues/{issueId} {
+        allow create, update, delete: if false;
+        allow read: if isAuthenticated() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId == request.auth.token.shopId ||
+          get(/databases/$(database)/documents/shops/$(get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId)).data.ownerId == request.auth.uid
+        );
+      }
+
+      match /file_versions/{versionId} {
+        allow create, update, delete: if false;
+        allow read: if isAuthenticated() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId == request.auth.token.shopId ||
+          get(/databases/$(database)/documents/shops/$(get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId)).data.ownerId == request.auth.uid
+        );
+      }
+
+      match /activity/{activityId} {
+        allow create, update, delete: if false;
+        allow read: if isAuthenticated() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId == request.auth.token.shopId ||
+          get(/databases/$(database)/documents/shops/$(get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId)).data.ownerId == request.auth.uid
+        );
+      }
     }
 
     // ── Order Items ──

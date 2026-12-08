@@ -176,6 +176,8 @@ export type OrderStatus =
   | "SUBMITTED"
   | "ORDER_RECEIVED"
   | "PAYMENT_PENDING"
+  | "ACTION_REQUIRED"
+  | "CUSTOMER_RESPONDED"
   | "ACCEPTED"
   | "PRINTING"
   | "QUALITY_CHECK"
@@ -184,6 +186,122 @@ export type OrderStatus =
   | "COMPLETED"
   | "REJECTED"
   | "CANCELLED";
+
+// ── Quick Issue & File Versioning Types ──
+export type IssueCategory = "FILE" | "PAYMENT" | "CUSTOM";
+export type IssueState = "OPEN" | "CUSTOMER_RESPONDED" | "RESOLVED" | "CANCELLED";
+export type OrderIssueSummaryStatus =
+  | "NONE"
+  | "OPEN"
+  | "CUSTOMER_RESPONDED"
+  | "RESOLVED"
+  | "CANCELLED";
+
+export type FileVersionReviewStatus =
+  | "ORIGINAL"
+  | "PENDING_REVIEW"
+  | "APPROVED"
+  | "ACTIVE_PRINT"
+  | "REJECTED";
+
+export interface IssueAttachment {
+  attachmentId: string;
+  kind: "CORRECTED_FILE" | "PAYMENT_PROOF";
+  fileName: string;
+  storagePath: string;
+  fileUrl?: string;
+  mimeType: string;
+  fileSize: number;
+  pageCount?: number;
+  versionId?: string;
+  versionNumber?: number;
+  uploadedAt: string;
+}
+
+export interface OrderIssueCustomerResponse {
+  message?: string;
+  respondedBy: string;
+  respondedAt: string;
+  upiRefNumber?: string;
+  attachments: IssueAttachment[];
+}
+
+export interface OrderIssue {
+  issueId: string;
+  orderId: string;
+  type: string;
+  category: IssueCategory;
+  title: string;
+  message: string;
+  status: IssueState;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+  customerResponse?: OrderIssueCustomerResponse;
+  ownerReviewedAt?: string;
+  ownerReviewedBy?: string;
+  resolutionNote?: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+  cancelledAt?: string;
+  cancelledBy?: string;
+  attachments: IssueAttachment[];
+}
+
+export interface OrderFileVersion {
+  versionId: string;
+  versionNumber: number;
+  label: string;
+  fileId: string;
+  fileName: string;
+  storagePath: string;
+  fileUrl?: string;
+  mimeType: string;
+  fileSize: number;
+  pageCount: number;
+  uploadedBy: string;
+  uploadedByRole: "CUSTOMER" | "OWNER";
+  uploadedAt: string;
+  issueId?: string | null;
+  replacesFileId?: string;
+  reviewStatus: FileVersionReviewStatus;
+  reviewedAt?: string;
+  reviewedBy?: string;
+  isActivePrintSource: boolean;
+}
+
+export type OrderActivityActionType =
+  | "ORDER_SUBMITTED"
+  | "ISSUE_CREATED"
+  | "CUSTOMER_RESPONDED"
+  | "CORRECTED_FILE_UPLOADED"
+  | "PAYMENT_PROOF_UPLOADED"
+  | "OWNER_REVIEWED_FILE"
+  | "FILE_VERSION_APPROVED"
+  | "ISSUE_RESOLVED"
+  | "ISSUE_CANCELLED"
+  | "ORDER_ACCEPTED"
+  | "PRINTING_STARTED"
+  | "ORDER_READY"
+  | "ORDER_COLLECTED"
+  | "ORDER_REJECTED"
+  | "ORDER_CANCELLED";
+
+export interface OrderActivityEvent {
+  activityId: string;
+  orderId: string;
+  actionType: OrderActivityActionType;
+  actorRole: "CUSTOMER" | "OWNER" | "ADMIN" | "SYSTEM";
+  actorId: string;
+  actorName?: string;
+  timestamp: string;
+  message: string;
+  issueId?: string;
+  fileName?: string;
+  versionLabel?: string;
+  storagePath?: string;
+}
 
 // ── Payment Status ──
 export type PaymentStatus =
@@ -220,7 +338,10 @@ export interface OrderPaymentDetails {
   method: "UPI" | "COUNTER" | "CASH";
   status: PaymentStatus;
   utr?: string;
+  submittedUtr?: string;
   upiApp?: string;
+  screenshotEvidenceUrl?: string;
+  evidenceSubmittedAt?: string;
   gateway?: PaymentGatewayProvider;
   gatewayOrderId?: string;
   gatewayPaymentId?: string;
@@ -285,6 +406,14 @@ export interface PrintOrder {
   documentPurged?: boolean;
   documentPurgedAt?: string;
   totalFileSize?: number;
+
+  // Quick Issue & Two-Way Resolution Metadata (backward compatible optional fields)
+  hasActiveIssue?: boolean;
+  issueStatus?: OrderIssueSummaryStatus;
+  activeIssueId?: string | null;
+  lastIssueUpdatedAt?: string;
+  issuesCount?: number;
+  activePrintVersionId?: string | null;
 }
 
 // ── Document Retention Policy ──
@@ -388,7 +517,10 @@ export type NotificationType =
   | "PRINTING_STARTED"
   | "ORDER_READY"
   | "ORDER_COMPLETED"
-  | "ORDER_CANCELLED";
+  | "ORDER_CANCELLED"
+  | "ACTION_REQUIRED"
+  | "CUSTOMER_RESPONDED"
+  | "ISSUE_RESOLVED";
 
 export interface Notification {
   id: string;
@@ -463,10 +595,12 @@ export interface DashboardAnalytics {
 
 // ── Order State Machine ──
 export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
-  SUBMITTED: ["ACCEPTED", "REJECTED", "CANCELLED"],
-  ORDER_RECEIVED: ["ACCEPTED", "REJECTED", "CANCELLED"],
-  PAYMENT_PENDING: ["SUBMITTED", "ORDER_RECEIVED", "ACCEPTED", "CANCELLED"],
-  ACCEPTED: ["PRINTING", "CANCELLED"],
+  SUBMITTED: ["ORDER_RECEIVED", "ACCEPTED", "PAYMENT_PENDING", "ACTION_REQUIRED", "REJECTED", "CANCELLED"],
+  ORDER_RECEIVED: ["ACCEPTED", "PAYMENT_PENDING", "ACTION_REQUIRED", "REJECTED", "CANCELLED"],
+  PAYMENT_PENDING: ["SUBMITTED", "ORDER_RECEIVED", "ACCEPTED", "ACTION_REQUIRED", "REJECTED", "CANCELLED"],
+  ACTION_REQUIRED: ["CUSTOMER_RESPONDED", "SUBMITTED", "ACCEPTED", "REJECTED", "CANCELLED"],
+  CUSTOMER_RESPONDED: ["ACCEPTED", "ACTION_REQUIRED", "SUBMITTED", "REJECTED", "CANCELLED"],
+  ACCEPTED: ["PRINTING", "ACTION_REQUIRED", "CANCELLED"],
   PRINTING: ["READY", "QUALITY_CHECK"],
   QUALITY_CHECK: ["READY"],
   READY: ["COLLECTED", "COMPLETED"],
@@ -480,6 +614,8 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   SUBMITTED: "Waiting for Acceptance",
   ORDER_RECEIVED: "Waiting for Acceptance",
   PAYMENT_PENDING: "Payment Pending",
+  ACTION_REQUIRED: "Action Required",
+  CUSTOMER_RESPONDED: "Customer Responded",
   ACCEPTED: "Accepted",
   PRINTING: "Printing",
   QUALITY_CHECK: "Quality Check",
@@ -494,6 +630,8 @@ export const ORDER_STATUS_COLORS: Record<OrderStatus, string> = {
   SUBMITTED: "blue",
   ORDER_RECEIVED: "blue",
   PAYMENT_PENDING: "yellow",
+  ACTION_REQUIRED: "yellow",
+  CUSTOMER_RESPONDED: "blue",
   ACCEPTED: "blue",
   PRINTING: "orange",
   QUALITY_CHECK: "orange",

@@ -7,9 +7,11 @@ import {
 } from "./auth";
 import { calculateTrustedQuote } from "./pricing";
 import { generateOrderNumber, generatePickupCode } from "../utils";
+import {
+  buildBaselineVersions,
+} from "../issue-logic";
 import type {
   PrintOrder,
-  OrderItem,
   OrderStatus,
   PaymentStatus,
   PaperSize,
@@ -17,14 +19,16 @@ import type {
   Sides,
   Orientation,
   ServiceType,
-  OrderFile,
+  OrderActivityEvent,
 } from "../types";
 
 export const ALLOWED_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
-  SUBMITTED: ["ORDER_RECEIVED", "ACCEPTED", "PAYMENT_PENDING", "REJECTED", "CANCELLED"],
-  ORDER_RECEIVED: ["ACCEPTED", "PAYMENT_PENDING", "REJECTED", "CANCELLED"],
-  PAYMENT_PENDING: ["ACCEPTED", "REJECTED", "CANCELLED"],
-  ACCEPTED: ["PRINTING", "CANCELLED"],
+  SUBMITTED: ["ORDER_RECEIVED", "ACCEPTED", "PAYMENT_PENDING", "ACTION_REQUIRED", "REJECTED", "CANCELLED"],
+  ORDER_RECEIVED: ["ACCEPTED", "PAYMENT_PENDING", "ACTION_REQUIRED", "REJECTED", "CANCELLED"],
+  PAYMENT_PENDING: ["SUBMITTED", "ORDER_RECEIVED", "ACCEPTED", "ACTION_REQUIRED", "REJECTED", "CANCELLED"],
+  ACTION_REQUIRED: ["CUSTOMER_RESPONDED", "SUBMITTED", "ACCEPTED", "REJECTED", "CANCELLED"],
+  CUSTOMER_RESPONDED: ["ACCEPTED", "ACTION_REQUIRED", "SUBMITTED", "REJECTED", "CANCELLED"],
+  ACCEPTED: ["PRINTING", "ACTION_REQUIRED", "CANCELLED"],
   PRINTING: ["QUALITY_CHECK", "READY"],
   QUALITY_CHECK: ["READY"],
   READY: ["COLLECTED", "COMPLETED"],
@@ -212,6 +216,31 @@ export async function createOrderOnServer(
     }
 
     await db.collection("orders").doc(orderId).set(orderData);
+
+    // Initialize V1 file versions and baseline activity record without altering original files
+    const batch = db.batch();
+    const v1Versions = buildBaselineVersions(orderData);
+    for (const v of v1Versions) {
+      batch.set(
+        db.collection("orders").doc(orderId).collection("file_versions").doc(v.versionId),
+        v
+      );
+    }
+    const createdEvent: OrderActivityEvent = {
+      activityId: `act_${Date.now()}_sub_${Math.random().toString(36).slice(2, 6)}`,
+      orderId,
+      actionType: "ORDER_SUBMITTED",
+      actorRole: "CUSTOMER",
+      actorId: customerId,
+      actorName: customerName.trim(),
+      timestamp: now,
+      message: `Order #${orderNumber} submitted (${files.length} file(s)).`,
+    };
+    batch.set(
+      db.collection("orders").doc(orderId).collection("activity").doc(createdEvent.activityId),
+      createdEvent
+    );
+    await batch.commit().catch(() => {});
   }
 
   return {
@@ -298,7 +327,7 @@ export async function updateOrderStatusOnServer(params: {
   }
 
   const now = new Date().toISOString();
-  const updateFields: Record<string, any> = {
+  const updateFields: Record<string, unknown> = {
     status: newStatus,
     updatedAt: now,
   };
@@ -323,6 +352,34 @@ export async function updateOrderStatusOnServer(params: {
   if (newStatus === "CANCELLED") updateFields.cancelledAt = now;
 
   await orderRef.update(updateFields);
+
+  // Append immutable status change event to activity log
+  const statusActionMap: Partial<Record<OrderStatus, OrderActivityEvent["actionType"]>> = {
+    ACCEPTED: "ORDER_ACCEPTED",
+    PRINTING: "PRINTING_STARTED",
+    READY: "ORDER_READY",
+    COLLECTED: "ORDER_COLLECTED",
+    COMPLETED: "ORDER_COLLECTED",
+    REJECTED: "ORDER_REJECTED",
+    CANCELLED: "ORDER_CANCELLED",
+  };
+  const mappedAction = statusActionMap[newStatus];
+  if (mappedAction) {
+    const ev: OrderActivityEvent = {
+      activityId: `act_${Date.now()}_${newStatus.toLowerCase()}`,
+      orderId,
+      actionType: mappedAction,
+      actorRole: isAdmin ? "ADMIN" : "OWNER",
+      actorId: userId,
+      actorName: isAdmin ? "Platform Admin" : "Shop Owner",
+      timestamp: now,
+      message:
+        newStatus === "READY"
+          ? `Order marked ready for pickup${updateFields.pickupCode || order.pickupCode ? ` (PIN ${updateFields.pickupCode || order.pickupCode})` : ""}.`
+          : `Order status changed to ${newStatus}.`,
+    };
+    await orderRef.collection("activity").doc(ev.activityId).set(ev).catch(() => {});
+  }
 
   return {
     ...order,
@@ -368,7 +425,7 @@ export async function verifyOrderPaymentOnServer(params: {
   }
 
   const now = new Date().toISOString();
-  const updateFields: Record<string, any> = {
+  const updateFields: Record<string, unknown> = {
     paymentStatus,
     paymentVerifiedAt: now,
     paymentVerifiedBy: userId,
@@ -387,9 +444,11 @@ export async function verifyOrderPaymentOnServer(params: {
     updateFields["payment.upiApp"] = upiApp;
   }
 
+  let advancedStatus: OrderStatus | undefined;
   if (advanceToStatus) {
     const allowed = ALLOWED_STATUS_TRANSITIONS[order.status] || [];
     if (allowed.includes(advanceToStatus)) {
+      advancedStatus = advanceToStatus;
       updateFields.status = advanceToStatus;
       if (advanceToStatus === "ACCEPTED") updateFields.acceptedAt = now;
       if (advanceToStatus === "PRINTING") updateFields.printingStartedAt = now;
@@ -397,6 +456,32 @@ export async function verifyOrderPaymentOnServer(params: {
   }
 
   await orderRef.update(updateFields);
+
+  if (advancedStatus) {
+    const statusActionMap: Partial<Record<OrderStatus, OrderActivityEvent["actionType"]>> = {
+      ACCEPTED: "ORDER_ACCEPTED",
+      PRINTING: "PRINTING_STARTED",
+      READY: "ORDER_READY",
+      COLLECTED: "ORDER_COLLECTED",
+      COMPLETED: "ORDER_COLLECTED",
+      REJECTED: "ORDER_REJECTED",
+      CANCELLED: "ORDER_CANCELLED",
+    };
+    const mappedAction = statusActionMap[advancedStatus];
+    if (mappedAction) {
+      const ev: OrderActivityEvent = {
+        activityId: `act_${Date.now()}_${advancedStatus.toLowerCase()}`,
+        orderId,
+        actionType: mappedAction,
+        actorRole: isAdmin ? "ADMIN" : "OWNER",
+        actorId: userId,
+        actorName: isAdmin ? "Platform Admin" : "Shop Owner",
+        timestamp: now,
+        message: `Order status changed to ${advancedStatus} upon payment verification.`,
+      };
+      await orderRef.collection("activity").doc(ev.activityId).set(ev).catch(() => {});
+    }
+  }
 
   return {
     ...order,
@@ -433,7 +518,7 @@ export async function submitPaymentEvidenceOnServer(params: {
   }
 
   const now = new Date().toISOString();
-  const updateFields: Record<string, any> = {
+  const updateFields: Record<string, unknown> = {
     updatedAt: now,
     "payment.evidenceSubmittedAt": now,
   };

@@ -29,6 +29,19 @@ service firebase.storage {
       allow delete: if false;
     }
 
+    // ── Corrected File Versions (Immutable versioned re-uploads) ──
+    // Server-mediated writes only after verifying customer ownership & issue status.
+    match /orders/{orderId}/versions/{versionId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow write, delete: if false;
+    }
+
+    // ── Customer Payment Proofs (Restricted visibility) ──
+    // Server-mediated writes and reads only via ownership-verified API endpoints.
+    match /orders/{orderId}/payment-proofs/{proofId}/{fileName} {
+      allow read, write, delete: if false;
+    }
+
     // ── Shop Assets & Standees ──
     match /shops/{shopId}/{allPaths=**} {
       allow read: if true;

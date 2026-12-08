@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useSyncExternalStore } from "react";
+import React, { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
   X,
@@ -25,10 +25,32 @@ import {
   XCircle,
   ExternalLink,
   Loader2,
+  FileCheck2,
+  AlertTriangle,
+  Wand2,
 } from "lucide-react";
-import type { PrintOrder, OrderItem, OrderStatus } from "@/lib/types";
+import type {
+  PrintOrder,
+  OrderItem,
+  OrderStatus,
+  OrderIssue,
+  OrderFileVersion,
+  OrderActivityEvent,
+} from "@/lib/types";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { resolveStorageDownloadUrl } from "@/lib/storage-service";
+import {
+  fetchOrderIssuesBundle,
+  getLocalIssuesBundle,
+} from "@/lib/issue-client";
+import { OrderIssueOwnerPanel } from "./order-issue-owner-panel";
+import { useAuth } from "@/contexts/auth-context";
+import {
+  prepareSingleOrderPrintReadyPdf,
+  downloadGeneratedBlob,
+  openPrintReadyPdfTab,
+  type SmartPrintClientResult,
+} from "@/lib/smart-print-client";
 import {
   ORDER_STATUS_LABELS,
   PAPER_SIZE_LABELS,
@@ -65,7 +87,8 @@ export function OrderInspectModal({
     () => false
   );
 
-  const { updatePaymentStatus } = useOrderStore();
+  const { user } = useAuth();
+  const { updatePaymentStatus, syncOrderRecord, pushOrderNotification } = useOrderStore();
   const [copied, setCopied] = useState(false);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const [showPrintConfirm, setShowPrintConfirm] = useState(false);
@@ -77,6 +100,59 @@ export function OrderInspectModal({
     storagePath?: string;
     loading?: boolean;
   } | null>(null);
+  const [smartPrintLoading, setSmartPrintLoading] = useState(false);
+  const [smartPrintError, setSmartPrintError] = useState<{
+    message: string;
+    code?: string;
+  } | null>(null);
+  const [smartPrintResult, setSmartPrintResult] = useState<SmartPrintClientResult | null>(null);
+
+  const [issues, setIssues] = useState<OrderIssue[]>(() =>
+    getLocalIssuesBundle(order).issues
+  );
+  const [fileVersions, setFileVersions] = useState<OrderFileVersion[]>(() =>
+    getLocalIssuesBundle(order).fileVersions
+  );
+  const [activityLog, setActivityLog] = useState<OrderActivityEvent[]>(() =>
+    getLocalIssuesBundle(order).activity
+  );
+  const fetchKey = `${order.id}:${order.lastIssueUpdatedAt || ""}`;
+  const [loadedKey, setLoadedKey] = useState<string>("");
+  const issuesLoading = loadedKey !== fetchKey;
+  const latestOrderRef = useRef(order);
+
+  useEffect(() => {
+    latestOrderRef.current = order;
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchOrderIssuesBundle(latestOrderRef.current)
+      .then((bundle) => {
+        if (cancelled) return;
+        setIssues(bundle.issues);
+        setFileVersions(bundle.fileVersions);
+        setActivityLog(bundle.activity);
+      })
+      .catch(() => {
+        // Keep local fallback snapshot on transient fetch errors
+      })
+      .finally(() => {
+        if (!cancelled) setLoadedKey(fetchKey);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchKey]);
+
+  useEffect(() => {
+    const urlToRevoke = smartPrintResult?.blobUrl;
+    return () => {
+      if (urlToRevoke) {
+        URL.revokeObjectURL(urlToRevoke);
+      }
+    };
+  }, [smartPrintResult]);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -98,7 +174,12 @@ export function OrderInspectModal({
     };
   }, [activePreview, showPrintConfirm, onClose]);
 
-  const isNew = order.status === "SUBMITTED" || order.status === "ORDER_RECEIVED";
+  const isNew =
+    order.status === "SUBMITTED" ||
+    order.status === "ORDER_RECEIVED" ||
+    order.status === "PAYMENT_PENDING";
+  const isActionRequired = order.status === "ACTION_REQUIRED";
+  const isCustomerResponded = order.status === "CUSTOMER_RESPONDED";
   const isAccepted = order.status === "ACCEPTED";
   const isPrinting = order.status === "PRINTING";
   const isReady = order.status === "READY";
@@ -219,6 +300,39 @@ ${displayFiles
     setShowPrintConfirm(false);
   };
 
+  const pageSelectionMode = order.printSettings?.pageSelection || "ALL";
+  const requestedPageRange =
+    pageSelectionMode === "CUSTOM"
+      ? order.printSettings?.customPageRange || primaryItem?.selectedPages || ""
+      : "ALL";
+
+  const handlePrepareSmartPrint = async (fallbackToAllOnInvalidRange = false) => {
+    if (smartPrintLoading) return;
+    setSmartPrintLoading(true);
+    setSmartPrintError(null);
+
+    try {
+      const result = await prepareSingleOrderPrintReadyPdf({
+        order,
+        items,
+        overrides: fallbackToAllOnInvalidRange
+          ? { fallbackToAllOnInvalidRange: true }
+          : undefined,
+      });
+      setSmartPrintResult(result);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Failed to prepare Print-Ready PDF.";
+      const code =
+        err && typeof err === "object" && "code" in err
+          ? String((err as { code?: unknown }).code || "")
+          : undefined;
+      setSmartPrintError({ message, code });
+    } finally {
+      setSmartPrintLoading(false);
+    }
+  };
+
   if (!isClient) return null;
 
   const statusBadgeStyle = isReady
@@ -227,6 +341,10 @@ ${displayFiles
     ? { bg: "#ffedd5", color: "#c2410c", border: "#fdba74" }
     : isRejected
     ? { bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5" }
+    : isCustomerResponded
+    ? { bg: "#ede9fe", color: "#6d28d9", border: "#c4b5fd" }
+    : isActionRequired
+    ? { bg: "#fef3c7", color: "#b45309", border: "#fcd34d" }
     : isNew
     ? { bg: "#e0f2fe", color: "#0369a1", border: "#7dd3fc" }
     : { bg: "#fef3c7", color: "#b45309", border: "#fcd34d" };
@@ -709,6 +827,313 @@ ${displayFiles
             )}
           </div>
 
+          {/* SMART PRINT ENGINE — 1-CLICK PRE-CONFIGURED PRINT OUTPUT */}
+          <div>
+            <div
+              style={{
+                fontSize: 11,
+                fontWeight: 800,
+                color: "#64748b",
+                letterSpacing: "0.07em",
+                textTransform: "uppercase",
+                marginBottom: 8,
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+              }}
+            >
+              <Wand2 size={12} />
+              <span>Smart Print Engine</span>
+            </div>
+
+            <div
+              style={{
+                padding: "14px 16px",
+                background: "#ffffff",
+                border: "1.5px solid #dbeafe",
+                borderRadius: 14,
+                boxShadow: "0 2px 8px rgba(37, 99, 235, 0.06)",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  flexWrap: "wrap",
+                }}
+              >
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 800, color: "#0f172a" }}>
+                    1-Click Normalized Print Output
+                  </div>
+                  <div style={{ fontSize: 12, color: "#64748b", marginTop: 3, lineHeight: 1.45 }}>
+                    Pages:{" "}
+                    <strong style={{ color: "#334155" }}>
+                      {pageSelectionMode === "CUSTOM" && requestedPageRange
+                        ? requestedPageRange
+                        : `All (${totalPages})`}
+                    </strong>{" "}
+                    • Orientation:{" "}
+                    <strong style={{ color: "#334155" }}>
+                      {ORIENTATION_LABELS[orientation] || orientation}
+                    </strong>{" "}
+                    • Copies:{" "}
+                    <strong style={{ color: "#334155" }}>{copies}</strong>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={smartPrintLoading || Boolean(order.documentPurged)}
+                  onClick={() => void handlePrepareSmartPrint(false)}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 7,
+                    padding: "9px 15px",
+                    borderRadius: 10,
+                    border: "none",
+                    background: order.documentPurged
+                      ? "#cbd5e1"
+                      : "var(--pf-accent-gradient, linear-gradient(135deg, #2563eb, #4f46e5))",
+                    color: "#ffffff",
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor:
+                      smartPrintLoading || order.documentPurged
+                        ? "not-allowed"
+                        : "pointer",
+                    opacity: smartPrintLoading ? 0.78 : 1,
+                    boxShadow: order.documentPurged
+                      ? "none"
+                      : "0 4px 12px var(--pf-accent-shadow, rgba(37, 99, 235, 0.24))",
+                    flexShrink: 0,
+                  }}
+                >
+                  {smartPrintLoading ? (
+                    <Loader2 size={15} style={{ animation: "spin 1s linear infinite" }} />
+                  ) : (
+                    <FileCheck2 size={15} />
+                  )}
+                  <span>
+                    {smartPrintLoading
+                      ? "Preparing PDF..."
+                      : smartPrintResult
+                        ? "Regenerate Print-Ready PDF"
+                        : "Prepare Print-Ready PDF"}
+                  </span>
+                </button>
+              </div>
+
+              {order.documentPurged && (
+                <div
+                  style={{
+                    marginTop: 10,
+                    padding: "8px 10px",
+                    borderRadius: 9,
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    fontSize: 12,
+                    color: "#64748b",
+                  }}
+                >
+                  Source documents were already purged per file retention policy.
+                </div>
+              )}
+
+              {smartPrintError && (
+                <div
+                  style={{
+                    marginTop: 12,
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                    background: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    color: "#b91c1c",
+                    fontSize: 12,
+                    display: "flex",
+                    alignItems: "flex-start",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "flex-start", gap: 7, flex: 1 }}>
+                    <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <span>{smartPrintError.message}</span>
+                  </div>
+                  {smartPrintError.code === "INVALID_PAGE_RANGE" && (
+                    <button
+                      type="button"
+                      onClick={() => void handlePrepareSmartPrint(true)}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: 8,
+                        border: "1px solid #fca5a5",
+                        background: "#ffffff",
+                        color: "#b91c1c",
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        flexShrink: 0,
+                      }}
+                    >
+                      Print All Pages Instead
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {smartPrintResult && (
+                <div
+                  style={{
+                    marginTop: 12,
+                    padding: "12px 14px",
+                    borderRadius: 12,
+                    background: "#f0fdf4",
+                    border: "1px solid #86efac",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      flexWrap: "wrap",
+                      marginBottom: 8,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 12.5,
+                        fontWeight: 800,
+                        color: "#15803d",
+                      }}
+                    >
+                      <CheckCircle2 size={15} />
+                      <span>
+                        Print-Ready PDF Generated •{" "}
+                        {pluralize(smartPrintResult.totalOutputPages, "page", "pages")} (
+                        {smartPrintResult.totalPagesPerCopy}p × {smartPrintResult.copies}{" "}
+                        {smartPrintResult.copies === 1 ? "copy" : "copies"})
+                      </span>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        color: "#166534",
+                        background: "#dcfce7",
+                        padding: "2px 8px",
+                        borderRadius: 999,
+                      }}
+                    >
+                      {ORIENTATION_LABELS[smartPrintResult.appliedOrientation] ||
+                        smartPrintResult.appliedOrientation}
+                    </span>
+                  </div>
+
+                  {smartPrintResult.warnings.length > 0 && (
+                    <div
+                      style={{
+                        marginBottom: 9,
+                        padding: "7px 10px",
+                        borderRadius: 8,
+                        background: "#fffbeb",
+                        border: "1px solid #fde68a",
+                        fontSize: 11.5,
+                        color: "#92400e",
+                      }}
+                    >
+                      {smartPrintResult.warnings.join(" • ")}
+                    </div>
+                  )}
+
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadGeneratedBlob(
+                          smartPrintResult.blob,
+                          smartPrintResult.fileName
+                        )
+                      }
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        padding: "7px 12px",
+                        borderRadius: 9,
+                        border: "none",
+                        background: "#16a34a",
+                        color: "#ffffff",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Download size={13} />
+                      <span>Download PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openPrintReadyPdfTab(smartPrintResult.blobUrl)}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        padding: "7px 12px",
+                        borderRadius: 9,
+                        border: "1px solid #86efac",
+                        background: "#ffffff",
+                        color: "#15803d",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Printer size={13} />
+                      <span>Open Print View</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActivePreview({
+                          name: smartPrintResult.fileName,
+                          url: smartPrintResult.blobUrl,
+                          mime: "application/pdf",
+                          loading: false,
+                        })
+                      }
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        padding: "7px 12px",
+                        borderRadius: 9,
+                        border: "1px solid #bbf7d0",
+                        background: "#ffffff",
+                        color: "#166534",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Eye size={13} />
+                      <span>Preview</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* PAYMENT & VERIFICATION SECTION */}
           <div>
             <div
@@ -876,6 +1301,70 @@ ${displayFiles
             </div>
           )}
 
+          {/* QUICK ISSUES, FILE VERSIONS & ACTIVITY TIMELINE */}
+          <OrderIssueOwnerPanel
+            order={order}
+            issues={issues}
+            fileVersions={fileVersions}
+            activity={activityLog}
+            loading={issuesLoading}
+            isReadOnly={isReadOnly}
+            ownerId={user?.id || "shop_owner"}
+            ownerName={user?.fullName || "Shop Owner"}
+            onSyncBundle={(next) => {
+              if (next.order) {
+                syncOrderRecord({ id: order.id, ...next.order });
+              }
+              if (next.issues) setIssues(next.issues);
+              if (next.fileVersions) setFileVersions(next.fileVersions);
+              if (next.newActivities && next.newActivities.length > 0) {
+                setActivityLog((prev) => {
+                  const map = new Map<string, OrderActivityEvent>();
+                  prev.forEach((e) => map.set(e.activityId, e));
+                  next.newActivities!.forEach((e) => map.set(e.activityId, e));
+                  return Array.from(map.values()).sort(
+                    (a, b) =>
+                      new Date(a.timestamp).getTime() -
+                      new Date(b.timestamp).getTime()
+                  );
+                });
+              }
+              if (next.order?.status === "ACTION_REQUIRED" && next.order.activeIssueId) {
+                pushOrderNotification({
+                  id: `notif_issue_open_${order.id}_${next.order.activeIssueId}`,
+                  userId: order.customerId,
+                  orderId: order.id,
+                  type: "ACTION_REQUIRED",
+                  title: `Action Required on #${order.orderNumber}`,
+                  message: `The print shop requested an update for order #${order.orderNumber}.`,
+                  read: false,
+                  createdAt: new Date().toISOString(),
+                });
+              } else if (next.order?.issueStatus === "RESOLVED") {
+                pushOrderNotification({
+                  id: `notif_issue_resolved_${order.id}_${Date.now()}`,
+                  userId: order.customerId,
+                  orderId: order.id,
+                  type: "ISSUE_RESOLVED",
+                  title: `Issue Resolved on #${order.orderNumber}`,
+                  message: `Your correction for order #${order.orderNumber} has been resolved by the shop.`,
+                  read: false,
+                  createdAt: new Date().toISOString(),
+                });
+              }
+            }}
+            onPreviewAsset={(asset) =>
+              setActivePreview({
+                name: asset.name,
+                url: asset.url,
+                mime: asset.mime,
+                storagePath: asset.storagePath,
+                loading: false,
+              })
+            }
+            onCloseParent={onClose}
+          />
+
           {/* PICKUP CODE BANNER */}
           {isReady && (
             <div
@@ -928,7 +1417,7 @@ ${displayFiles
           </button>
 
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            {isNew && !isReadOnly && (
+            {(isNew || isActionRequired || isCustomerResponded) && !isReadOnly && (
               <>
                 <button
                   type="button"
@@ -953,30 +1442,32 @@ ${displayFiles
                   <XCircle size={15} />
                   <span>Reject Order</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onUpdateStatus(order.id, "ACCEPTED");
-                    onClose();
-                  }}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    padding: "9px 18px",
-                    borderRadius: 10,
-                    border: "none",
-                    background: "var(--pf-accent-gradient, linear-gradient(135deg, #2563eb, #4f46e5))",
-                    color: "#ffffff",
-                    fontSize: 13,
-                    fontWeight: 700,
-                    cursor: "pointer",
-                    boxShadow: "0 4px 14px var(--pf-accent-shadow, rgba(37, 99, 235, 0.28))",
-                  }}
-                >
-                  <Check size={16} />
-                  <span>Accept Order</span>
-                </button>
+                {!isActionRequired && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateStatus(order.id, "ACCEPTED");
+                      onClose();
+                    }}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "9px 18px",
+                      borderRadius: 10,
+                      border: "none",
+                      background: "var(--pf-accent-gradient, linear-gradient(135deg, #2563eb, #4f46e5))",
+                      color: "#ffffff",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      boxShadow: "0 4px 14px var(--pf-accent-shadow, rgba(37, 99, 235, 0.28))",
+                    }}
+                  >
+                    <Check size={16} />
+                    <span>{isCustomerResponded ? "Accept After Response" : "Accept Order"}</span>
+                  </button>
+                )}
               </>
             )}
 
@@ -1131,7 +1622,7 @@ ${displayFiles
               </select>
             </div>
 
-            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", flexWrap: "wrap" }}>
               <button
                 type="button"
                 onClick={() => setShowPrintConfirm(false)}
@@ -1147,6 +1638,33 @@ ${displayFiles
                 }}
               >
                 Cancel
+              </button>
+              <button
+                type="button"
+                disabled={smartPrintLoading || Boolean(order.documentPurged)}
+                onClick={() => {
+                  setShowPrintConfirm(false);
+                  void handlePrepareSmartPrint(false);
+                }}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "9px 14px",
+                  borderRadius: 10,
+                  border: "1px solid #bfdbfe",
+                  background: "#eff6ff",
+                  color: "#1d4ed8",
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor:
+                    smartPrintLoading || order.documentPurged
+                      ? "not-allowed"
+                      : "pointer",
+                }}
+              >
+                <FileCheck2 size={15} />
+                <span>Prepare Print-Ready PDF</span>
               </button>
               <button
                 type="button"

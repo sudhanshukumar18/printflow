@@ -1,21 +1,29 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft, Check, Loader2, Circle, Clock, CheckCircle2,
-  AlertCircle, QrCode, Phone, MessageSquare, MapPin, Printer, ShieldAlert
+  MessageSquare, ShieldAlert
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { formatCurrency, formatDate, hashTrackingToken } from "@/lib/utils";
 import {
-  ORDER_STATUS_LABELS,
+  fetchOrderIssuesBundle,
+  getLocalIssuesBundle,
+} from "@/lib/issue-client";
+import { CustomerIssuePanel } from "./customer-issue-panel";
+import {
   PAPER_SIZE_LABELS,
   COLOR_MODE_LABELS,
   SIDES_LABELS,
-  ORIENTATION_LABELS,
 } from "@/lib/types";
-import type { OrderStatus } from "@/lib/types";
+import type {
+  OrderActivityEvent,
+  OrderFileVersion,
+  OrderIssue,
+  OrderStatus,
+} from "@/lib/types";
 
 interface OrderDetailViewProps {
   orderId: string;
@@ -34,12 +42,62 @@ const TRACKING_STEPS: { key: string; label: string; subtext?: string }[] = [
 
 export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
   const { user } = useAuth();
-  const { getOrderById, getOrderItems, updatePaymentStatus } = useOrderStore();
-  const [retryUtr, setRetryUtr] = useState("");
-  const [utrSuccess, setUtrSuccess] = useState(false);
+  const {
+    getOrderById,
+    getOrderItems,
+    syncOrderRecord,
+    pushOrderNotification,
+  } = useOrderStore();
 
   const order = getOrderById(orderId);
   const items = getOrderItems(orderId);
+
+  const [issues, setIssues] = useState<OrderIssue[]>(() =>
+    order ? getLocalIssuesBundle(order).issues : []
+  );
+  const [fileVersions, setFileVersions] = useState<OrderFileVersion[]>(() =>
+    order ? getLocalIssuesBundle(order).fileVersions : []
+  );
+  const [activityLog, setActivityLog] = useState<OrderActivityEvent[]>(() =>
+    order ? getLocalIssuesBundle(order).activity : []
+  );
+  const fetchKey = order
+    ? `${order.id}:${order.lastIssueUpdatedAt || ""}`
+    : "";
+  const [loadedKey, setLoadedKey] = useState<string>("");
+  const issuesLoading = Boolean(order) && loadedKey !== fetchKey;
+
+  const latestOrderRef = useRef(order);
+  const latestSyncRef = useRef(syncOrderRecord);
+  useEffect(() => {
+    latestOrderRef.current = order;
+    latestSyncRef.current = syncOrderRecord;
+  });
+
+  useEffect(() => {
+    const currentOrder = latestOrderRef.current;
+    if (!currentOrder || !fetchKey) return;
+    let cancelled = false;
+    fetchOrderIssuesBundle(currentOrder)
+      .then((bundle) => {
+        if (cancelled) return;
+        setIssues(bundle.issues);
+        setFileVersions(bundle.fileVersions);
+        setActivityLog(bundle.activity);
+        if (bundle.order) {
+          latestSyncRef.current({ id: currentOrder.id, ...bundle.order });
+        }
+      })
+      .catch(() => {
+        // Keep local fallback
+      })
+      .finally(() => {
+        if (!cancelled) setLoadedKey(fetchKey);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchKey]);
 
   const isAuthorized = React.useMemo(() => {
     if (!order) return false;
@@ -111,6 +169,8 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
       case "SUBMITTED":
       case "ORDER_RECEIVED":
       case "PAYMENT_PENDING":
+      case "ACTION_REQUIRED":
+      case "CUSTOMER_RESPONDED":
       default:
         return 0;
     }
@@ -150,6 +210,47 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
           </p>
         </div>
       </div>
+
+      {/* Prominent 2-Way Issue Resolution, File Versions & Activity Timeline */}
+      <CustomerIssuePanel
+        order={order}
+        issues={issues}
+        fileVersions={fileVersions}
+        activity={activityLog}
+        loading={issuesLoading}
+        customerId={user?.id || order.customerId || "customer"}
+        onSyncBundle={(next) => {
+          if (next.order) {
+            syncOrderRecord({ id: order.id, ...next.order });
+          }
+          if (next.issues) setIssues(next.issues);
+          if (next.fileVersions) setFileVersions(next.fileVersions);
+          if (next.newActivities && next.newActivities.length > 0) {
+            setActivityLog((prev) => {
+              const map = new Map<string, OrderActivityEvent>();
+              prev.forEach((e) => map.set(e.activityId, e));
+              next.newActivities!.forEach((e) => map.set(e.activityId, e));
+              return Array.from(map.values()).sort(
+                (a, b) =>
+                  new Date(a.timestamp).getTime() -
+                  new Date(b.timestamp).getTime()
+              );
+            });
+          }
+          if (next.order?.status === "CUSTOMER_RESPONDED") {
+            pushOrderNotification({
+              id: `notif_issue_resp_${order.id}_${order.activeIssueId || ""}_${next.order.lastIssueUpdatedAt || ""}`,
+              userId: "all",
+              orderId: order.id,
+              type: "CUSTOMER_RESPONDED",
+              title: `Customer Responded on #${order.orderNumber}`,
+              message: `${order.customerName || "Customer"} uploaded a fix or response for order #${order.orderNumber}.`,
+              read: false,
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }}
+      />
 
       {/* Screen 16: Prominent READY Screen Banner when order is ready */}
       {isReady && (
@@ -309,9 +410,13 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
 
                     {/* Step specific subtext */}
                     {isCurrent && (
-                      <p style={{ fontSize: 12, color: "var(--pf-blue-600)", fontWeight: 600, margin: "2px 0 0" }}>
+                      <p style={{ fontSize: 12, color: order.status === "ACTION_REQUIRED" ? "#d97706" : "var(--pf-blue-600)", fontWeight: 600, margin: "2px 0 0" }}>
                         {step.key === "SUBMITTED"
-                          ? "Waiting for shop confirmation..."
+                          ? order.status === "ACTION_REQUIRED"
+                            ? "Action required — please upload the requested fix above."
+                            : order.status === "CUSTOMER_RESPONDED"
+                              ? "Your fix was sent — waiting for shop review."
+                              : "Waiting for shop confirmation..."
                           : step.key === "ACCEPTED"
                           ? "Your documents are in the print queue."
                           : step.key === "PRINTING"

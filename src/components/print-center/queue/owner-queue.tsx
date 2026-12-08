@@ -3,11 +3,16 @@
 import React, { useState, useMemo, useEffect } from "react";
 import {
   Search, Printer, CheckCircle2, Clock, Eye,
-  Check, XCircle, FileText, Banknote, ShieldCheck, Phone
+  Check, XCircle, FileText, Banknote, ShieldCheck, Phone,
+  Archive, Loader2, AlertTriangle
 } from "lucide-react";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { useSubscription } from "@/hooks/use-subscription";
 import { formatCurrency, formatRelativeTime } from "@/lib/utils";
+import {
+  prepareBatchOrdersPrintZip,
+  downloadGeneratedBlob,
+} from "@/lib/smart-print-client";
 import type { OrderStatus, PrintOrder } from "@/lib/types";
 import { ORDER_STATUS_LABELS, ORDER_STATUS_TRANSITIONS } from "@/lib/types";
 import { OrderInspectModal } from "./order-inspect-modal";
@@ -26,6 +31,8 @@ function getStepIndex(status: OrderStatus): number {
     case "SUBMITTED":
     case "ORDER_RECEIVED":
     case "PAYMENT_PENDING":
+    case "ACTION_REQUIRED":
+    case "CUSTOMER_RESPONDED":
       return 0;
     case "ACCEPTED":
       return 1;
@@ -50,6 +57,8 @@ function getFifoStageTimer(
     SUBMITTED: { prefix: "Waiting", since: order.createdAt },
     ORDER_RECEIVED: { prefix: "Waiting", since: order.createdAt },
     PAYMENT_PENDING: { prefix: "Waiting", since: order.createdAt },
+    ACTION_REQUIRED: { prefix: "Awaiting Fix", since: order.lastIssueUpdatedAt || order.createdAt },
+    CUSTOMER_RESPONDED: { prefix: "Responded", since: order.lastIssueUpdatedAt || order.createdAt },
     ACCEPTED: { prefix: "Accepted", since: order.acceptedAt || order.createdAt },
     PRINTING: { prefix: "Printing", since: order.printingAt || order.printingStartedAt || order.acceptedAt || order.createdAt },
     QUALITY_CHECK: { prefix: "Checking", since: order.qualityCheckedAt || order.createdAt },
@@ -97,6 +106,13 @@ export function OwnerQueue() {
   const [searchQuery, setSearchQuery] = useState("");
   const [inspectingOrder, setInspectingOrder] = useState<PrintOrder | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [batchZipLoading, setBatchZipLoading] = useState(false);
+  const [batchZipProgress, setBatchZipProgress] = useState<string>("");
+  const [batchZipNotice, setBatchZipNotice] = useState<{
+    type: "success" | "warning" | "error";
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -109,7 +125,17 @@ export function OwnerQueue() {
   const filteredOrders = useMemo(() => {
     return orders.filter((order) => {
       // Tab filter
-      if (activeTab === "ORDER_RECEIVED" && !["ORDER_RECEIVED", "SUBMITTED", "PAYMENT_PENDING"].includes(order.status)) return false;
+      if (
+        activeTab === "ORDER_RECEIVED" &&
+        ![
+          "ORDER_RECEIVED",
+          "SUBMITTED",
+          "PAYMENT_PENDING",
+          "ACTION_REQUIRED",
+          "CUSTOMER_RESPONDED",
+        ].includes(order.status)
+      )
+        return false;
       if (activeTab === "ACCEPTED" && order.status !== "ACCEPTED") return false;
       if (activeTab === "PRINTING" && order.status !== "PRINTING") return false;
       if (activeTab === "READY" && !["QUALITY_CHECK", "READY"].includes(order.status)) return false;
@@ -143,7 +169,15 @@ export function OwnerQueue() {
   const counts = useMemo(() => {
     return {
       ALL: orders.length,
-      ORDER_RECEIVED: orders.filter((o) => ["ORDER_RECEIVED", "SUBMITTED", "PAYMENT_PENDING"].includes(o.status)).length,
+      ORDER_RECEIVED: orders.filter((o) =>
+        [
+          "ORDER_RECEIVED",
+          "SUBMITTED",
+          "PAYMENT_PENDING",
+          "ACTION_REQUIRED",
+          "CUSTOMER_RESPONDED",
+        ].includes(o.status)
+      ).length,
       ACCEPTED: orders.filter((o) => o.status === "ACCEPTED").length,
       PRINTING: orders.filter((o) => o.status === "PRINTING").length,
       READY: orders.filter((o) => ["QUALITY_CHECK", "READY"].includes(o.status)).length,
@@ -153,7 +187,12 @@ export function OwnerQueue() {
 
   const handleQuickAdvance = (order: PrintOrder) => {
     if (!checkCanMutate("Advancing order status")) return;
-    if (order.status === "ORDER_RECEIVED" || order.status === "SUBMITTED" || order.status === "PAYMENT_PENDING") {
+    if (
+      order.status === "ORDER_RECEIVED" ||
+      order.status === "SUBMITTED" ||
+      order.status === "PAYMENT_PENDING" ||
+      order.status === "CUSTOMER_RESPONDED"
+    ) {
       updateOrderStatus(order.id, "ACCEPTED");
       return;
     }
@@ -184,11 +223,100 @@ export function OwnerQueue() {
     updateOrderStatus(order.id, "REJECTED");
   };
 
+  const printableVisibleOrders = useMemo(
+    () =>
+      filteredOrders.filter((o) => {
+        if (o.documentPurged) return false;
+        const items = getOrderItems(o.id);
+        return (o.files?.length || 0) > 0 || items.length > 0;
+      }),
+    [filteredOrders, getOrderItems]
+  );
+
+  const validSelectedIds = useMemo(
+    () =>
+      selectedOrderIds.filter((id) =>
+        orders.some((o) => o.id === id && !o.documentPurged)
+      ),
+    [selectedOrderIds, orders]
+  );
+
+  const toggleOrderSelection = (orderId: string) => {
+    setSelectedOrderIds((prev) =>
+      prev.includes(orderId)
+        ? prev.filter((id) => id !== orderId)
+        : [...prev, orderId]
+    );
+  };
+
+  const handleSelectAllVisible = () => {
+    const visibleIds = printableVisibleOrders.map((o) => o.id);
+    if (visibleIds.length === 0) return;
+    const allAlreadySelected = visibleIds.every((id) =>
+      validSelectedIds.includes(id)
+    );
+    if (allAlreadySelected) {
+      setSelectedOrderIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedOrderIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const handleDownloadBatchZip = async () => {
+    if (batchZipLoading || validSelectedIds.length === 0) return;
+    const targetOrders = orders.filter((o) => validSelectedIds.includes(o.id));
+    if (targetOrders.length === 0) return;
+
+    setBatchZipLoading(true);
+    setBatchZipNotice(null);
+    setBatchZipProgress(`0/${targetOrders.length}`);
+
+    try {
+      const zipRes = await prepareBatchOrdersPrintZip({
+        orders: targetOrders,
+        getOrderItems,
+        onProgress: (completed, total, orderNum) => {
+          setBatchZipProgress(`${completed}/${total} (#${orderNum})`);
+        },
+      });
+
+      downloadGeneratedBlob(zipRes.blob, zipRes.fileName);
+
+      if (zipRes.failedOrders.length > 0) {
+        const failedList = zipRes.failedOrders
+          .map((f) => `#${f.orderNumber}: ${f.error}`)
+          .join(" • ");
+        setBatchZipNotice({
+          type: "warning",
+          message: `Downloaded ZIP with ${zipRes.includedCount} print-ready PDF(s) (${zipRes.totalPdfPages} pages). ${zipRes.failedOrders.length} skipped — ${failedList}`,
+        });
+      } else {
+        setBatchZipNotice({
+          type: "success",
+          message: `Downloaded ${zipRes.fileName} (${zipRes.includedCount} order PDFs, ${zipRes.totalPdfPages} total pages + PRINT-MANIFEST.txt).`,
+        });
+      }
+    } catch (err: unknown) {
+      setBatchZipNotice({
+        type: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Failed to build batch Print-Ready ZIP.",
+      });
+    } finally {
+      setBatchZipLoading(false);
+      setBatchZipProgress("");
+    }
+  };
+
   const getQuickActionLabel = (status: OrderStatus) => {
     switch (status) {
       case "SUBMITTED":
       case "ORDER_RECEIVED":
         return { label: "Accept Order", icon: Check, variant: "pf-btn-primary" };
+      case "CUSTOMER_RESPONDED":
+        return { label: "Accept Response", icon: Check, variant: "pf-btn-primary" };
       case "ACCEPTED":
         return { label: "Start Printing", icon: Printer, variant: "pf-btn-primary" };
       case "PRINTING":
@@ -261,7 +389,7 @@ export function OwnerQueue() {
       <div
         className="pf-tabs"
         style={{
-          marginBottom: 20,
+          marginBottom: 14,
           overflowX: "auto",
           whiteSpace: "nowrap",
           padding: 4,
@@ -305,6 +433,133 @@ export function OwnerQueue() {
         </button>
       </div>
 
+      {/* Batch Smart Print ZIP Toolbar */}
+      {printableVisibleOrders.length > 0 && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 10,
+            padding: "11px 14px",
+            marginBottom: 14,
+            borderRadius: "var(--pf-radius-md)",
+            background: validSelectedIds.length > 0 ? "#eff6ff" : "#f8fafc",
+            border:
+              validSelectedIds.length > 0
+                ? "1.5px solid #bfdbfe"
+                : "1px solid #e2e8f0",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              onClick={handleSelectAllVisible}
+              className="pf-btn pf-btn-secondary pf-btn-sm"
+              style={{ fontWeight: 700, fontSize: 12 }}
+            >
+              {printableVisibleOrders.every((o) => validSelectedIds.includes(o.id))
+                ? "Deselect Visible"
+                : `Select All (${printableVisibleOrders.length})`}
+            </button>
+            <span style={{ fontSize: 12.5, fontWeight: 600, color: "#475569" }}>
+              {validSelectedIds.length > 0
+                ? `${validSelectedIds.length} order${validSelectedIds.length === 1 ? "" : "s"} selected for batch ZIP`
+                : "Select multiple orders to download normalized PDFs in one ZIP"}
+            </span>
+          </div>
+
+          {validSelectedIds.length > 0 && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                onClick={() => setSelectedOrderIds([])}
+                className="pf-btn pf-btn-ghost pf-btn-sm"
+                style={{ fontSize: 12, color: "#64748b" }}
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                disabled={batchZipLoading}
+                onClick={() => void handleDownloadBatchZip()}
+                className="pf-btn pf-btn-primary pf-btn-sm"
+                style={{ fontWeight: 700, gap: 6 }}
+              >
+                {batchZipLoading ? (
+                  <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} />
+                ) : (
+                  <Archive size={14} />
+                )}
+                <span>
+                  {batchZipLoading
+                    ? `Preparing ZIP (${batchZipProgress})...`
+                    : `Download Print-Ready ZIP (${validSelectedIds.length})`}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {batchZipNotice && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            padding: "10px 14px",
+            marginBottom: 14,
+            borderRadius: "var(--pf-radius-md)",
+            background:
+              batchZipNotice.type === "success"
+                ? "#f0fdf4"
+                : batchZipNotice.type === "warning"
+                  ? "#fffbeb"
+                  : "#fef2f2",
+            border:
+              batchZipNotice.type === "success"
+                ? "1px solid #86efac"
+                : batchZipNotice.type === "warning"
+                  ? "1px solid #fde68a"
+                  : "1px solid #fecaca",
+            color:
+              batchZipNotice.type === "success"
+                ? "#15803d"
+                : batchZipNotice.type === "warning"
+                  ? "#92400e"
+                  : "#b91c1c",
+            fontSize: 12.5,
+            fontWeight: 600,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {batchZipNotice.type === "success" ? (
+              <CheckCircle2 size={15} style={{ flexShrink: 0 }} />
+            ) : (
+              <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+            )}
+            <span>{batchZipNotice.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBatchZipNotice(null)}
+            style={{
+              background: "transparent",
+              border: "none",
+              cursor: "pointer",
+              color: "inherit",
+              fontWeight: 700,
+              fontSize: 12,
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Queue Cards List */}
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         {filteredOrders.length === 0 ? (
@@ -337,6 +592,8 @@ export function OwnerQueue() {
                 : items;
             const quickAction = getQuickActionLabel(order.status);
             const isNewOrder = ["ORDER_RECEIVED", "SUBMITTED", "PAYMENT_PENDING"].includes(order.status);
+            const isActionReq = order.status === "ACTION_REQUIRED";
+            const isCustomerResp = order.status === "CUSTOMER_RESPONDED";
             const isPendingUpi =
               order.paymentStatus === "PENDING" &&
               !["REJECTED", "CANCELLED"].includes(order.status);
@@ -359,6 +616,20 @@ export function OwnerQueue() {
                 {/* Top Row: Order # & Badges + Live FIFO Timer */}
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    {!order.documentPurged && fallbackFiles.length > 0 && (
+                      <input
+                        type="checkbox"
+                        checked={validSelectedIds.includes(order.id)}
+                        onChange={() => toggleOrderSelection(order.id)}
+                        aria-label={`Select order #${order.orderNumber} for batch ZIP`}
+                        style={{
+                          width: 17,
+                          height: 17,
+                          cursor: "pointer",
+                          accentColor: "var(--pf-accent, #2563eb)",
+                        }}
+                      />
+                    )}
                     <span style={{ fontSize: 16, fontWeight: 800, color: "var(--pf-text-primary)" }}>
                       #{order.orderNumber}
                     </span>
@@ -407,7 +678,26 @@ export function OwnerQueue() {
                     )}
                     {isNewOrder && (
                       <span className="pf-badge pf-badge-red" style={{ fontSize: 10, animation: "timelinePulse 2s infinite" }}>
-                        Action Required
+                        New Order
+                      </span>
+                    )}
+                    {isActionReq && (
+                      <span className="pf-badge pf-badge-yellow" style={{ fontSize: 10.5, fontWeight: 800 }}>
+                        Action Required • Waiting Customer
+                      </span>
+                    )}
+                    {isCustomerResp && (
+                      <span
+                        className="pf-badge"
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 800,
+                          background: "#ede9fe",
+                          color: "#6d28d9",
+                          border: "1px solid #c4b5fd",
+                        }}
+                      >
+                        Customer Responded • Review Fix
                       </span>
                     )}
                   </div>
@@ -624,7 +914,7 @@ export function OwnerQueue() {
                         </button>
                       )}
 
-                      {isNewOrder && (
+                      {(isNewOrder || isActionReq || isCustomerResp) && (
                         <button
                           type="button"
                           onClick={() => handleRejectOrder(order)}
@@ -661,18 +951,22 @@ export function OwnerQueue() {
       </div>
 
       {/* Inspect Modal */}
-      {inspectingOrder && (
-        <OrderInspectModal
-          order={inspectingOrder}
-          items={getOrderItems(inspectingOrder.id)}
-          onClose={() => setInspectingOrder(null)}
-          onUpdateStatus={(orderId, status) => {
-            if (!checkCanMutate("Updating order status")) return;
-            updateOrderStatus(orderId, status);
-          }}
-          isReadOnly={isReadOnly}
-        />
-      )}
+      {inspectingOrder && (() => {
+        const liveOrder =
+          orders.find((o) => o.id === inspectingOrder.id) || inspectingOrder;
+        return (
+          <OrderInspectModal
+            order={liveOrder}
+            items={getOrderItems(liveOrder.id)}
+            onClose={() => setInspectingOrder(null)}
+            onUpdateStatus={(orderId, status) => {
+              if (!checkCanMutate("Updating order status")) return;
+              updateOrderStatus(orderId, status);
+            }}
+            isReadOnly={isReadOnly}
+          />
+        );
+      })()}
     </div>
   );
 }

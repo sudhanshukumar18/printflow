@@ -42,6 +42,15 @@ interface GroupedNotificationItem {
 const emptySubscribe = () => () => {};
 
 function getBadgeStyle(type: NotificationType, order?: PrintOrder) {
+  if (order?.status === "ACTION_REQUIRED" || type === "ACTION_REQUIRED") {
+    return { bg: "#fef3c7", color: "#b45309", border: "#fcd34d", label: "Action Required" };
+  }
+  if (order?.status === "CUSTOMER_RESPONDED" || type === "CUSTOMER_RESPONDED") {
+    return { bg: "#ede9fe", color: "#6d28d9", border: "#c4b5fd", label: "Customer Responded" };
+  }
+  if (type === "ISSUE_RESOLVED") {
+    return { bg: "#dcfce7", color: "#15803d", border: "#86efac", label: "Issue Resolved" };
+  }
   if (order?.status === "READY" || type === "ORDER_READY") {
     return { bg: "#dcfce7", color: "#15803d", border: "#86efac", label: order?.pickupCode ? `Ready • PIN ${order.pickupCode}` : "Ready for Pickup" };
   }
@@ -151,12 +160,17 @@ export function NotificationsPanel({ onClose, onSelectOrder }: NotificationsPane
       return (
         g.order.status === "SUBMITTED" ||
         g.order.status === "ORDER_RECEIVED" ||
+        g.order.status === "CUSTOMER_RESPONDED" ||
         g.order.status === "ACCEPTED" ||
         g.order.status === "READY" ||
         g.order.paymentStatus === "PENDING"
       );
     }
-    return g.order.status === "READY" || g.order.status === "PRINTING";
+    return (
+      g.order.status === "ACTION_REQUIRED" ||
+      g.order.status === "READY" ||
+      g.order.status === "PRINTING"
+    );
   };
 
   const visibleItems = useMemo(() => {
@@ -187,6 +201,15 @@ export function NotificationsPanel({ onClose, onSelectOrder }: NotificationsPane
   };
 
   const getIcon = (type: NotificationType, order?: PrintOrder) => {
+    if (order?.status === "ACTION_REQUIRED" || type === "ACTION_REQUIRED") {
+      return <AlertCircle size={18} color="#d97706" />;
+    }
+    if (order?.status === "CUSTOMER_RESPONDED" || type === "CUSTOMER_RESPONDED") {
+      return <Sparkles size={18} color="#7c3aed" />;
+    }
+    if (type === "ISSUE_RESOLVED") {
+      return <CheckCircle2 size={18} color="#16a34a" />;
+    }
     if (order?.status === "READY" || type === "ORDER_READY") {
       return <PackageCheck size={18} color="#16a34a" />;
     }
@@ -230,6 +253,10 @@ export function NotificationsPanel({ onClose, onSelectOrder }: NotificationsPane
             : o.paymentStatus === "PAY_AT_COUNTER"
             ? "New Pay-at-Counter order — ready to accept"
             : "New order waiting for acceptance";
+      } else if (o.status === "ACTION_REQUIRED") {
+        actionHint = "Waiting for customer fix / re-upload";
+      } else if (o.status === "CUSTOMER_RESPONDED") {
+        actionHint = "Customer submitted a correction — review now";
       } else if (o.status === "ACCEPTED") {
         actionHint = "Accepted — ready to print";
       } else if (o.status === "PRINTING") {
@@ -250,7 +277,11 @@ export function NotificationsPanel({ onClose, onSelectOrder }: NotificationsPane
 
     // Customer-facing summary
     let customerDetail = group.latest.message;
-    if (o.status === "READY") {
+    if (o.status === "ACTION_REQUIRED") {
+      customerDetail = group.latest.message || "Shop requested an updated file or payment proof.";
+    } else if (o.status === "CUSTOMER_RESPONDED") {
+      customerDetail = "Your correction was sent and is awaiting shop review.";
+    } else if (o.status === "READY") {
       customerDetail = o.pickupCode
         ? `Ready for pickup! Show 4-digit PIN ${o.pickupCode} at the counter.`
         : "Your prints are ready for pickup at the counter.";

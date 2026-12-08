@@ -9,7 +9,7 @@ import {
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { formatCurrency, formatRelativeTime } from "@/lib/utils";
-import type { OrderStatus, PrintOrder } from "@/lib/types";
+import type { PrintOrder } from "@/lib/types";
 import { ORDER_STATUS_LABELS, ORDER_STATUS_TRANSITIONS } from "@/lib/types";
 import { OrderInspectModal } from "../queue/order-inspect-modal";
 import { CounterStandeeModal } from "../settings/counter-standee-modal";
@@ -145,17 +145,17 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
     .reduce((sum, o) => sum + (o.totalAmount || 0), 0);
   const ordersTodayCount = todayOrders.length;
 
-  const [shopSlug, setShopSlug] = useState("quickprint");
-
-  React.useEffect(() => {
+  const [shopSlug] = useState(() => {
+    if (typeof window === "undefined") return "quickprint";
     try {
       const savedShop = localStorage.getItem("printflow_shop_info");
       if (savedShop) {
         const parsed = JSON.parse(savedShop);
-        if (parsed.slug) setShopSlug(parsed.slug);
+        if (parsed.slug) return String(parsed.slug);
       }
     } catch {}
-  }, [user]);
+    return "quickprint";
+  });
 
   const customerUrl = typeof window !== "undefined"
     ? `${window.location.origin}/?store=${shopSlug}`
@@ -171,20 +171,40 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
 
   // Live order counts
   const newOrders = orders.filter((o) =>
-    ["ORDER_RECEIVED", "SUBMITTED", "PAYMENT_PENDING"].includes(o.status)
+    [
+      "ORDER_RECEIVED",
+      "SUBMITTED",
+      "PAYMENT_PENDING",
+      "CUSTOMER_RESPONDED",
+      "ACTION_REQUIRED",
+    ].includes(o.status)
   );
   const printingOrders = orders.filter((o) => o.status === "PRINTING");
   const readyOrders = orders.filter((o) => o.status === "READY");
   const activeQueueCount = orders.filter((o) =>
-    ["SUBMITTED", "ORDER_RECEIVED", "ACCEPTED", "PRINTING", "QUALITY_CHECK"].includes(o.status)
+    [
+      "SUBMITTED",
+      "ORDER_RECEIVED",
+      "ACTION_REQUIRED",
+      "CUSTOMER_RESPONDED",
+      "ACCEPTED",
+      "PRINTING",
+      "QUALITY_CHECK",
+    ].includes(o.status)
   ).length;
 
   const urgentOrders = [...newOrders, ...printingOrders].slice(0, 4);
 
   const handleQuickAdvance = (order: PrintOrder) => {
+    if (order.status === "ACTION_REQUIRED") {
+      setInspectingOrder(order);
+      return;
+    }
     const transitions = ORDER_STATUS_TRANSITIONS[order.status];
     if (transitions && transitions.length > 0) {
-      const next = transitions.find((s) => s !== "CANCELLED") || transitions[0];
+      const next =
+        transitions.find((s) => s !== "CANCELLED" && s !== "REJECTED" && s !== "ACTION_REQUIRED") ||
+        transitions[0];
       if (next) updateOrderStatus(order.id, next);
     }
   };
@@ -488,7 +508,13 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
                       sides: order.printSettings?.sides || "SINGLE",
                     }))
                   : items;
-              const isNew = ["ORDER_RECEIVED", "SUBMITTED", "PAYMENT_PENDING"].includes(order.status);
+              const isNew = [
+                "ORDER_RECEIVED",
+                "SUBMITTED",
+                "PAYMENT_PENDING",
+                "CUSTOMER_RESPONDED",
+              ].includes(order.status);
+              const isActionReq = order.status === "ACTION_REQUIRED";
               const totalPages = order.totalPages || fallbackFiles.reduce((sum, i) => sum + (i.pageCount || 1), 0) || 1;
               const firstItem = fallbackFiles[0];
               const copies = firstItem?.copies || order.printSettings?.copies || 1;
@@ -602,7 +628,11 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
                       className="pf-btn pf-btn-primary pf-btn-sm"
                       style={{ flex: 1, fontWeight: 800 }}
                     >
-                      {isNew ? (
+                      {isActionReq ? (
+                        <>
+                          <Clock size={14} /> Review Issue
+                        </>
+                      ) : isNew ? (
                         <>
                           <Check size={14} /> Accept
                         </>
@@ -621,14 +651,18 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
       </div>
 
       {/* Inspect Modal */}
-      {inspectingOrder && (
-        <OrderInspectModal
-          order={inspectingOrder}
-          items={getOrderItems(inspectingOrder.id)}
-          onClose={() => setInspectingOrder(null)}
-          onUpdateStatus={updateOrderStatus}
-        />
-      )}
+      {inspectingOrder && (() => {
+        const liveOrder =
+          orders.find((o) => o.id === inspectingOrder.id) || inspectingOrder;
+        return (
+          <OrderInspectModal
+            order={liveOrder}
+            items={getOrderItems(liveOrder.id)}
+            onClose={() => setInspectingOrder(null)}
+            onUpdateStatus={updateOrderStatus}
+          />
+        );
+      })()}
 
       {/* Counter Standee QR Modal */}
       {showStandeeModal && (

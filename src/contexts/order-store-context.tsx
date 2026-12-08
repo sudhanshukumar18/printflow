@@ -14,7 +14,6 @@ import type {
   Notification,
   UploadFile,
   PrintConfiguration,
-  ServiceType,
   OrderItemService,
   DocumentRetentionPolicy,
   UserRole,
@@ -58,6 +57,8 @@ interface OrderStoreContextType {
     options?: { skipServerCreate?: boolean; serverOrderId?: string; trackingToken?: string }
   ) => PrintOrder;
   updateOrderStatus: (orderId: string, newStatus: OrderStatus) => boolean;
+  syncOrderRecord: (updatedOrder: Partial<PrintOrder> & { id: string }) => void;
+  pushOrderNotification: (notification: Notification) => void;
   updatePaymentStatus: (
     orderId: string,
     paymentStatus: PaymentStatus,
@@ -121,6 +122,8 @@ const STATUS_ORDER_RANK: Record<string, number> = {
   SUBMITTED: 1,
   ORDER_RECEIVED: 2,
   PAYMENT_PENDING: 2,
+  ACTION_REQUIRED: 2,
+  CUSTOMER_RESPONDED: 2,
   ACCEPTED: 3,
   PRINTING: 4,
   QUALITY_CHECK: 5,
@@ -139,7 +142,25 @@ function mergeSingleOrder(existing: PrintOrder, incoming: PrintOrder): PrintOrde
 
   const existingRank = STATUS_ORDER_RANK[existing.status] || 0;
   const incomingRank = STATUS_ORDER_RANK[incoming.status] || 0;
-  const statusWinner = incomingRank >= existingRank ? incoming : existing;
+
+  let statusWinner: PrintOrder;
+  if (incomingRank !== existingRank) {
+    statusWinner = incomingRank > existingRank ? incoming : existing;
+  } else {
+    // Among equal-rank pre-print states (SUBMITTED <-> ACTION_REQUIRED <-> CUSTOMER_RESPONDED),
+    // pick the record with the newer issue/update timestamp
+    const existingTs = new Date(existing.lastIssueUpdatedAt || existing.createdAt).getTime();
+    const incomingTs = new Date(incoming.lastIssueUpdatedAt || incoming.createdAt).getTime();
+    statusWinner = incomingTs >= existingTs ? incoming : existing;
+  }
+
+  const existingIssueTs = existing.lastIssueUpdatedAt
+    ? new Date(existing.lastIssueUpdatedAt).getTime()
+    : 0;
+  const incomingIssueTs = incoming.lastIssueUpdatedAt
+    ? new Date(incoming.lastIssueUpdatedAt).getTime()
+    : 0;
+  const issueWinner = incomingIssueTs >= existingIssueTs ? incoming : existing;
 
   const existingPaid = existing.paymentStatus === "PAID" || existing.paymentStatus === "PAID_AT_COUNTER";
   const incomingPaid = incoming.paymentStatus === "PAID" || incoming.paymentStatus === "PAID_AT_COUNTER";
@@ -184,6 +205,15 @@ function mergeSingleOrder(existing: PrintOrder, incoming: PrintOrder): PrintOrde
     serviceTotal: primary.serviceTotal || secondary.serviceTotal,
     pricing: (primary.pricing?.total || 0) > 0 ? primary.pricing : secondary.pricing,
     files: hydratedFiles,
+    hasActiveIssue: issueWinner.hasActiveIssue ?? primary.hasActiveIssue ?? secondary.hasActiveIssue,
+    issueStatus: issueWinner.issueStatus ?? primary.issueStatus ?? secondary.issueStatus,
+    activeIssueId: issueWinner.activeIssueId !== undefined ? issueWinner.activeIssueId : (primary.activeIssueId ?? secondary.activeIssueId),
+    lastIssueUpdatedAt: issueWinner.lastIssueUpdatedAt || primary.lastIssueUpdatedAt || secondary.lastIssueUpdatedAt,
+    issuesCount: Math.max(primary.issuesCount || 0, secondary.issuesCount || 0) || undefined,
+    activePrintVersionId:
+      issueWinner.activePrintVersionId !== undefined
+        ? issueWinner.activePrintVersionId
+        : (primary.activePrintVersionId ?? secondary.activePrintVersionId),
   };
 }
 
@@ -326,6 +356,43 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   // Sync state to localStorage on changes
+  const emitIssueNotifications = useCallback((incoming: PrintOrder[]) => {
+    const issueNotificationsToAdd: Notification[] = [];
+    for (const o of incoming) {
+      if (o.status === "ACTION_REQUIRED" && o.activeIssueId) {
+        issueNotificationsToAdd.push({
+          id: `notif_issue_open_${o.id}_${o.activeIssueId}`,
+          userId: o.customerId,
+          orderId: o.id,
+          type: "ACTION_REQUIRED",
+          title: `Action Required on #${o.orderNumber}`,
+          message: `The print shop requested an update or corrected file for order #${o.orderNumber}.`,
+          read: false,
+          createdAt: o.lastIssueUpdatedAt || o.createdAt,
+        });
+      } else if (o.status === "CUSTOMER_RESPONDED" && o.activeIssueId) {
+        issueNotificationsToAdd.push({
+          id: `notif_issue_resp_${o.id}_${o.activeIssueId}_${o.lastIssueUpdatedAt || ""}`,
+          userId: "all",
+          orderId: o.id,
+          type: "CUSTOMER_RESPONDED",
+          title: `Customer Responded on #${o.orderNumber}`,
+          message: `${o.customerName || "Customer"} uploaded a fix or response for order #${o.orderNumber}.`,
+          read: false,
+          createdAt: o.lastIssueUpdatedAt || o.createdAt,
+        });
+      }
+    }
+
+    if (issueNotificationsToAdd.length > 0) {
+      setNotifications((prev) => {
+        const existingIds = new Set(prev.map((n) => n.id));
+        const fresh = issueNotificationsToAdd.filter((n) => !existingIds.has(n.id));
+        if (fresh.length === 0) return prev;
+        return [...fresh, ...prev];
+      });
+    }
+  }, []);
   useEffect(() => {
     try {
       localStorage.setItem("printflow_orders", JSON.stringify(orders));
@@ -351,6 +418,7 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
     const mergeOrders = (incoming: PrintOrder[]) => {
       if (!incoming || incoming.length === 0 || cancelled) return;
       setOrders((prev) => dedupeOrders([...prev, ...incoming]));
+      emitIssueNotifications(incoming);
     };
 
     let unsubscribe = () => {};
@@ -396,6 +464,14 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
           }
         } catch {}
       }
+      if (e.key === "printflow_notifications" && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (Array.isArray(parsed)) {
+            setNotifications(parsed);
+          }
+        } catch {}
+      }
     };
 
     window.addEventListener("storage", handleStorageChange);
@@ -405,7 +481,7 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
       unsubscribe();
       window.removeEventListener("storage", handleStorageChange);
     };
-  }, [user, firebaseUid]);
+  }, [user, firebaseUid, emitIssueNotifications]);
 
   // ── Orders ──
   const getOrderById = useCallback((id: string) => orders.find((o) => o.id === id), [orders]);
@@ -651,6 +727,35 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
       }
 
       return newOrder;
+    },
+    []
+  );
+
+  const pushOrderNotification = useCallback((notification: Notification) => {
+    setNotifications((prev) => {
+      if (prev.some((n) => n.id === notification.id)) {
+        return prev;
+      }
+      return [notification, ...prev];
+    });
+  }, []);
+
+  const syncOrderRecord = useCallback(
+    (updatedOrder: Partial<PrintOrder> & { id: string }) => {
+      setOrders((prev) => {
+        const exists = prev.some(
+          (o) =>
+            o.id === updatedOrder.id ||
+            (updatedOrder.orderNumber && o.orderNumber === updatedOrder.orderNumber)
+        );
+        if (!exists) return prev;
+        return prev.map((o) =>
+          o.id === updatedOrder.id ||
+          (updatedOrder.orderNumber && o.orderNumber === updatedOrder.orderNumber)
+            ? { ...o, ...updatedOrder }
+            : o
+        );
+      });
     },
     []
   );
@@ -1162,6 +1267,8 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         getCenterOrders,
         createOrder,
         updateOrderStatus,
+        syncOrderRecord,
+        pushOrderNotification,
         updatePaymentStatus,
         documentRetentionPolicy,
         setDocumentRetentionPolicy,
