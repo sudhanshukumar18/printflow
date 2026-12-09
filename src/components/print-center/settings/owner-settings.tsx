@@ -114,6 +114,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
 
   // Online ordering & alerts
   const [autoAccept, setAutoAccept] = useState(false);
+  const [allowCustomerPostAcceptEdits, setAllowCustomerPostAcceptEdits] = useState(false);
   const [whatsappAlerts, setWhatsappAlerts] = useState(true);
   const [soundAlerts, setSoundAlerts] = useState(true);
   const [customerUrl, setCustomerUrl] = useState("http://localhost:3000/?store=quickprint");
@@ -185,6 +186,9 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
         if (parsed.openTime) setOpenTime(parsed.openTime);
         if (parsed.closeTime) setCloseTime(parsed.closeTime);
         if (typeof parsed.autoAccept === "boolean") setAutoAccept(parsed.autoAccept);
+        if (typeof parsed.allowCustomerPostAcceptEdits === "boolean") {
+          setAllowCustomerPostAcceptEdits(parsed.allowCustomerPostAcceptEdits);
+        }
         if (typeof parsed.whatsappAlerts === "boolean") setWhatsappAlerts(parsed.whatsappAlerts);
         if (typeof parsed.soundAlerts === "boolean") setSoundAlerts(parsed.soundAlerts);
         if (parsed.paymentGateway?.provider) {
@@ -354,6 +358,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
         openTime,
         closeTime,
         autoAccept,
+        allowCustomerPostAcceptEdits,
         whatsappAlerts,
         soundAlerts,
         paymentGateway,
@@ -372,6 +377,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
         phone: shopPhone,
         upiId,
         paymentGateway,
+        allowCustomerPostAcceptEdits,
         status: "ACTIVE" as const,
         createdAt: parsed.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -1544,6 +1550,73 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
                   onChange={(e) => {
                     setAutoAccept(e.target.checked);
                     showToast(`Auto-accept ${e.target.checked ? "enabled" : "disabled"}`);
+                  }}
+                  style={{ width: 20, height: 20, cursor: "pointer", accentColor: "var(--pf-accent, #6366f1)" }}
+                />
+              </div>
+
+              {/* Allow Customer Post-Acceptance Document Editing Toggle */}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "18px 20px",
+                  borderRadius: "14px",
+                  border: "1px solid #e2e8f0",
+                  marginBottom: 24,
+                }}
+              >
+                <div style={{ paddingRight: 14 }}>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
+                    Allow Customer PDF Edits After Acceptance
+                  </div>
+                  <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                    When disabled (recommended), customers can only edit PDFs before acceptance or when resolving a Quick Issue.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={allowCustomerPostAcceptEdits}
+                  onChange={(e) => {
+                    const nextVal = e.target.checked;
+                    setAllowCustomerPostAcceptEdits(nextVal);
+                    try {
+                      const existing = localStorage.getItem("printflow_shop_info");
+                      const parsed = existing ? JSON.parse(existing) : {};
+                      const updated = { ...parsed, allowCustomerPostAcceptEdits: nextVal };
+                      localStorage.setItem("printflow_shop_info", JSON.stringify(updated));
+                      const shopId = parsed.id || authUser?.printCenterId || "center_001";
+                      saveShop({
+                        id: shopId,
+                        ownerId: authUser?.id || "owner_admin",
+                        name: shopName,
+                        slug: parsed.slug || slugify(shopName),
+                        address: shopAddress,
+                        phone: shopPhone,
+                        upiId,
+                        allowCustomerPostAcceptEdits: nextVal,
+                        status: "ACTIVE",
+                        createdAt: parsed.createdAt || new Date().toISOString(),
+                        updatedAt: new Date().toISOString(),
+                      });
+                      saveShopToDB({
+                        id: shopId,
+                        ownerId: authUser?.id || "owner_admin",
+                        name: shopName,
+                        slug: parsed.slug || slugify(shopName),
+                        address: shopAddress,
+                        phone: shopPhone,
+                        upiId,
+                        allowCustomerPostAcceptEdits: nextVal,
+                        status: "ACTIVE",
+                        createdAt: parsed.createdAt || new Date().toISOString(),
+                        updatedAt: new Date().toISOString(),
+                      }).catch(() => {});
+                    } catch {}
+                    showToast(
+                      `Post-acceptance customer edits ${nextVal ? "enabled" : "locked"}`
+                    );
                   }}
                   style={{ width: 20, height: 20, cursor: "pointer", accentColor: "var(--pf-accent, #6366f1)" }}
                 />

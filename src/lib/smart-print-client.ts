@@ -2,6 +2,7 @@
 
 import { resolveStorageDownloadUrl } from "./storage-service";
 import { getLocalIssuesBundle, resolveAuthorizedAssetUrl } from "./issue-client";
+import { getOrderVersionBytesFromIDB } from "./editor-storage";
 import {
   buildBatchPrintZip,
   buildPrintReadyPdf,
@@ -181,7 +182,16 @@ async function buildSingleOrderClientSide(params: {
 
   const inputFiles: SmartPrintInputFile[] = [];
   for (const file of sourceFiles) {
-    const bytes = await fetchFileBytesOnClient(file, order);
+    let bytes: Uint8Array | null = null;
+    if (order.activePrintVersionId) {
+      bytes = await getOrderVersionBytesFromIDB(
+        order.id,
+        order.activePrintVersionId
+      );
+    }
+    if (!bytes) {
+      bytes = await fetchFileBytesOnClient(file, order);
+    }
     if (!bytes) continue;
 
     const matchedItem = items.find(

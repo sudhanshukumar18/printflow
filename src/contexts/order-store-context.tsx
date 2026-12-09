@@ -41,6 +41,10 @@ import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { calculatePrice } from "@/lib/pricing";
 import { purgeOrderStorageFiles } from "@/lib/storage-service";
+import {
+  getEditorDraftFromIDB,
+  toExactArrayBuffer,
+} from "@/lib/editor-storage";
 
 
 interface OrderStoreContextType {
@@ -93,6 +97,17 @@ interface OrderStoreContextType {
   // Upload state
   uploadFiles: UploadFile[];
   addUploadFile: (file: File) => void;
+  addCompletedUploadFile: (file: File, pageCount: number, documentId?: string) => string;
+  replaceUploadFileWithEdited: (
+    id: string,
+    editedFile: File,
+    pageCount: number,
+    printRange?: {
+      pageSelection: "ALL" | "CUSTOM";
+      customPageRange: string;
+      selectedPageCount: number;
+    }
+  ) => void;
   removeUploadFile: (id: string) => void;
   clearUploadFiles: () => void;
   setUploadProgress: (id: string, progress: number) => void;
@@ -1234,6 +1249,107 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
     []
   );
 
+  const addCompletedUploadFile = useCallback(
+    (file: File, pageCount: number, documentId?: string) => {
+      const id = `upload_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+      const newUpload: UploadFile = {
+        id,
+        file,
+        name: file.name,
+        size: file.size,
+        type: file.type || "application/pdf",
+        progress: 100,
+        status: "success",
+        documentId: documentId || `doc_${Date.now()}`,
+        pageCount: Math.max(1, pageCount),
+      };
+      setUploadFiles((prev) => [...prev, newUpload]);
+      return id;
+    },
+    []
+  );
+
+  const replaceUploadFileWithEdited = useCallback(
+    (
+      id: string,
+      editedFile: File,
+      pageCount: number,
+      printRange?: {
+        pageSelection: "ALL" | "CUSTOM";
+        customPageRange: string;
+        selectedPageCount: number;
+      }
+    ) => {
+      setUploadFiles((prev) =>
+        prev.map((f) =>
+          f.id === id || f.documentId === id
+            ? {
+                ...f,
+                file: editedFile,
+                name: editedFile.name,
+                size: editedFile.size,
+                type: editedFile.type || "application/pdf",
+                progress: 100,
+                status: "success",
+                pageCount: Math.max(1, pageCount),
+                fileUrl: undefined,
+              }
+            : f
+        )
+      );
+      if (printRange) {
+        setPrintConfigState((prev) => ({
+          ...prev,
+          pageSelection: printRange.pageSelection,
+          customPageRange: printRange.customPageRange,
+          selectedPageCount: printRange.selectedPageCount,
+          // Preserve user rotation decisions made in the editor without double-rotating
+          orientation: "AUTO",
+        }));
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const handleDraftSavedEvent = async (ev: Event) => {
+      const detail = (ev as CustomEvent<{ documentId?: string }>).detail;
+      const docId = detail?.documentId;
+      if (!docId) return;
+      try {
+        const draft = await getEditorDraftFromIDB(docId);
+        if (!draft) return;
+        const bytes = draft.editedBytes
+          ? new Uint8Array(draft.editedBytes)
+          : new Uint8Array(draft.originalBytes);
+        const file = new File(
+          [toExactArrayBuffer(bytes)],
+          draft.currentFilename || draft.originalFilename,
+          { type: "application/pdf" }
+        );
+        const targetId = draft.uploadId || draft.documentId;
+        replaceUploadFileWithEdited(targetId, file, draft.pageCount, {
+          pageSelection: draft.pageSelection || "ALL",
+          customPageRange: draft.customPageRange || "",
+          selectedPageCount: draft.selectedPageCount || draft.pageCount,
+        });
+      } catch {
+        // Ignore IndexedDB draft hydration error
+      }
+    };
+
+    window.addEventListener(
+      "printflow:editor-draft-saved",
+      handleDraftSavedEvent as EventListener
+    );
+    return () => {
+      window.removeEventListener(
+        "printflow:editor-draft-saved",
+        handleDraftSavedEvent as EventListener
+      );
+    };
+  }, [replaceUploadFileWithEdited]);
+
   // ── Print Configuration ──
   const setPrintConfig = useCallback((config: Partial<PrintConfiguration>) => {
     setPrintConfigState((prev) => ({ ...prev, ...config }));
@@ -1283,6 +1399,8 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
         clearNotifications,
         uploadFiles,
         addUploadFile,
+        addCompletedUploadFile,
+        replaceUploadFileWithEdited,
         removeUploadFile,
         clearUploadFiles,
         setUploadProgress,

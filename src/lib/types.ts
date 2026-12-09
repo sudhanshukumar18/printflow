@@ -70,6 +70,7 @@ export interface PrintCenter {
   phone: string;
   upiId?: string;
   paymentGateway?: PaymentGatewaySettings;
+  allowCustomerPostAcceptEdits?: boolean;
   status: "ACTIVE" | "INACTIVE" | "SUSPENDED";
   // Subscription & Trial Tracking
   subscriptionStatus?: SubscriptionStatus;
@@ -414,6 +415,8 @@ export interface PrintOrder {
   lastIssueUpdatedAt?: string;
   issuesCount?: number;
   activePrintVersionId?: string | null;
+  editingStatus?: "NONE" | "EDITED";
+  editedPageCount?: number;
 }
 
 // ── Document Retention Policy ──

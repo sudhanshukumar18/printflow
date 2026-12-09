@@ -3,7 +3,7 @@
 import React, { useState, useRef, useCallback } from "react";
 import {
   Upload, FileText, Image as ImageIcon, ArrowLeft, ArrowRight,
-  CheckCircle, AlertCircle, Trash2, Eye, Plus, ShieldCheck, Layers, Sparkles, X,
+  CheckCircle, AlertCircle, Trash2, Eye, Plus, ShieldCheck, Layers, Sparkles, X, Pencil,
 } from "lucide-react";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { formatFileSize } from "@/lib/utils";
@@ -11,6 +11,14 @@ import { SUPPORTED_FILE_TYPES, SUPPORTED_EXTENSIONS, MAX_FILE_SIZE } from "@/lib
 import type { UploadFile } from "@/lib/types";
 import { PrintConfigScreen } from "../configuration/print-config-screen";
 import { DocumentPreviewModal } from "./document-preview-modal";
+import {
+  DocumentEditor,
+  type EditorToolTab,
+} from "@/components/editor/document-editor";
+import {
+  saveEditorDraftToIDB,
+  toExactArrayBuffer,
+} from "@/lib/editor-storage";
 
 interface UploadFlowProps {
   onBack: () => void;
@@ -24,8 +32,58 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [previewingFile, setPreviewingFile] = useState<UploadFile | null>(null);
+  const [editingSession, setEditingSession] = useState<{
+    documentId: string;
+    uploadId: string;
+    fileName: string;
+    bytes: Uint8Array;
+    initialTab: EditorToolTab;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { uploadFiles, addUploadFile, removeUploadFile, setUploadProgress, setUploadComplete } = useOrderStore();
+  const {
+    uploadFiles,
+    printConfig,
+    addUploadFile,
+    removeUploadFile,
+    setUploadProgress,
+    setUploadComplete,
+    replaceUploadFileWithEdited,
+  } = useOrderStore();
+
+  const isPdfUpload = (file: UploadFile) =>
+    file.name.toLowerCase().endsWith(".pdf") ||
+    file.type === "application/pdf";
+
+  const openFileInEditor = async (
+    file: UploadFile,
+    initialTab: EditorToolTab = "selection"
+  ) => {
+    try {
+      const buf = await file.file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const docId = file.documentId || file.id;
+      await saveEditorDraftToIDB({
+        documentId: docId,
+        uploadId: file.id,
+        originalFilename: file.name,
+        currentFilename: file.name,
+        originalBytes: toExactArrayBuffer(bytes),
+        pageCount: file.pageCount || 1,
+        pageSelection: printConfig.pageSelection,
+        customPageRange: printConfig.customPageRange,
+        returnUrl: "/",
+      });
+      setEditingSession({
+        documentId: docId,
+        uploadId: file.id,
+        fileName: file.name,
+        bytes,
+        initialTab,
+      });
+    } catch {
+      setUploadError(`Unable to open "${file.name}" in the Document Editor.`);
+    }
+  };
 
   const validateFile = (file: File): string | null => {
     if (!SUPPORTED_FILE_TYPES.includes(file.type) && !SUPPORTED_EXTENSIONS.some(ext => file.name.toLowerCase().endsWith(ext))) {
@@ -491,12 +549,41 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
             <h2 style={{ fontSize: 14, fontWeight: 800, color: "#334155", margin: 0 }}>
               {uploadFiles.length} {uploadFiles.length === 1 ? "document" : "documents"} ready
             </h2>
-            <span
-              className="pf-badge pf-badge-blue"
-              style={{ padding: "5px 12px", fontSize: 12.5, fontWeight: 800 }}
-            >
-              {totalPages} {totalPages === 1 ? "page" : "pages"} total
-            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {uploadFiles.filter((f) => f.status === "success" && isPdfUpload(f)).length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstPdf = uploadFiles.find(
+                      (f) => f.status === "success" && isPdfUpload(f)
+                    );
+                    if (firstPdf) void openFileInEditor(firstPdf, "merge");
+                  }}
+                  style={{
+                    padding: "5px 11px",
+                    fontSize: 12,
+                    fontWeight: 700,
+                    borderRadius: 999,
+                    border: "1px solid #fecdd3",
+                    background: "#fff1f2",
+                    color: "#be123c",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    cursor: "pointer",
+                  }}
+                >
+                  <Layers size={13} />
+                  <span>Merge PDFs</span>
+                </button>
+              )}
+              <span
+                className="pf-badge pf-badge-blue"
+                style={{ padding: "5px 12px", fontSize: 12.5, fontWeight: 800 }}
+              >
+                {totalPages} {totalPages === 1 ? "page" : "pages"} total
+              </span>
+            </div>
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -573,8 +660,31 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
                     )}
                   </div>
 
-                  {/* Actions: Preview & Remove */}
+                  {/* Actions: Edit PDF, Preview & Remove */}
                   <div className="pf-upload-file-actions">
+                    {file.status === "success" && isPdfUpload(file) && (
+                      <button
+                        type="button"
+                        className="pf-btn pf-btn-secondary pf-btn-sm"
+                        onClick={() => void openFileInEditor(file, "selection")}
+                        style={{
+                          minHeight: 38,
+                          padding: "6px 12px",
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 5,
+                          borderColor: "#fecdd3",
+                          background: "#fff1f2",
+                          color: "#be123c",
+                        }}
+                        title="Rotate, reorder, merge, split, number pages or add watermark"
+                      >
+                        <Pencil size={13} />
+                        <span>Edit PDF</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="pf-btn pf-btn-secondary pf-btn-sm"
@@ -638,6 +748,50 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
         isOpen={Boolean(previewingFile)}
         onClose={() => setPreviewingFile(null)}
       />
+
+      {/* Full-Screen Advanced PDF Editor Overlay */}
+      {editingSession && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100020,
+            background: "#f8fafc",
+          }}
+        >
+          <DocumentEditor
+            documentId={editingSession.documentId}
+            draftUploadId={editingSession.uploadId}
+            initialFileName={editingSession.fileName}
+            initialBytes={editingSession.bytes}
+            initialToolTab={editingSession.initialTab}
+            initialPrintConfig={{
+              pageSelection: printConfig.pageSelection,
+              customPageRange: printConfig.customPageRange,
+              copies: printConfig.copies,
+            }}
+            fullPageHref={`/editor/${encodeURIComponent(editingSession.documentId)}`}
+            onSaveDraft={(payload) => {
+              const editedFile = new File(
+                [toExactArrayBuffer(payload.pdfBytes)],
+                payload.fileName,
+                { type: "application/pdf" }
+              );
+              replaceUploadFileWithEdited(
+                editingSession.uploadId,
+                editedFile,
+                payload.pageCount,
+                {
+                  pageSelection: payload.pageSelection,
+                  customPageRange: payload.customPageRange,
+                  selectedPageCount: payload.selectedPageCount,
+                }
+              );
+            }}
+            onClose={() => setEditingSession(null)}
+          />
+        </div>
+      )}
     </div>
   );
 }

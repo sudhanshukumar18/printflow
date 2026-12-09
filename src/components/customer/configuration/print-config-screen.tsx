@@ -5,9 +5,15 @@ import {
   ArrowLeft, ArrowRight, Minus, Plus, Check, Clock,
   BookOpen, FileText, Briefcase, User, ShoppingCart,
   CreditCard, Banknote, ShieldCheck, MapPin, Store, CheckCircle2,
-  Sparkles, Palette, Printer, Layers
+  Sparkles, Palette, Printer, Layers, Pencil,
 } from "lucide-react";
 import { useOrderStore } from "@/contexts/order-store-context";
+import { DocumentEditor } from "@/components/editor/document-editor";
+import {
+  saveEditorDraftToIDB,
+  toExactArrayBuffer,
+} from "@/lib/editor-storage";
+import type { UploadFile } from "@/lib/types";
 import { useAuth } from "@/contexts/auth-context";
 import { calculatePrice, getPageRate, SERVICE_DISPLAY_NAMES, SERVICE_CATEGORIES } from "@/lib/pricing";
 import { PRINT_PRESETS } from "@/lib/presets";
@@ -50,7 +56,48 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
     createOrder,
     resetPrintConfig,
     clearUploadFiles,
+    replaceUploadFileWithEdited,
   } = useOrderStore();
+
+  const [editingPdf, setEditingPdf] = useState<{
+    documentId: string;
+    uploadId: string;
+    fileName: string;
+    bytes: Uint8Array;
+  } | null>(null);
+
+  const pdfUploads = uploadFiles.filter(
+    (f) =>
+      f.status === "success" &&
+      (f.name.toLowerCase().endsWith(".pdf") || f.type === "application/pdf")
+  );
+
+  const handleOpenPdfEditor = async (targetFile: UploadFile) => {
+    try {
+      const buf = await targetFile.file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const docId = targetFile.documentId || targetFile.id;
+      await saveEditorDraftToIDB({
+        documentId: docId,
+        uploadId: targetFile.id,
+        originalFilename: targetFile.name,
+        currentFilename: targetFile.name,
+        originalBytes: toExactArrayBuffer(bytes),
+        pageCount: targetFile.pageCount || 1,
+        pageSelection: printConfig.pageSelection,
+        customPageRange: printConfig.customPageRange,
+        returnUrl: "/",
+      });
+      setEditingPdf({
+        documentId: docId,
+        uploadId: targetFile.id,
+        fileName: targetFile.name,
+        bytes,
+      });
+    } catch {
+      // Ignore file read failures silently
+    }
+  };
 
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
   const [showSuccess, setShowSuccess] = useState(false);
@@ -1475,6 +1522,36 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
                   style={{ marginTop: 6 }}
                 />
               )}
+
+              {pdfUploads.length > 0 && (
+                <div style={{ marginTop: 10, display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {pdfUploads.map((pdf) => (
+                    <button
+                      key={pdf.id}
+                      type="button"
+                      onClick={() => void handleOpenPdfEditor(pdf)}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        padding: "7px 11px",
+                        borderRadius: 10,
+                        border: "1px solid #fecdd3",
+                        background: "#fff1f2",
+                        color: "#be123c",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Pencil size={13} />
+                      <span>
+                        Edit {pdfUploads.length > 1 ? pdf.name : "PDF & Pages Visually"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1693,6 +1770,48 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
           </button>
         </div>
       </div>
+
+      {editingPdf && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100020,
+            background: "#f8fafc",
+          }}
+        >
+          <DocumentEditor
+            documentId={editingPdf.documentId}
+            draftUploadId={editingPdf.uploadId}
+            initialFileName={editingPdf.fileName}
+            initialBytes={editingPdf.bytes}
+            initialPrintConfig={{
+              pageSelection: printConfig.pageSelection,
+              customPageRange: printConfig.customPageRange,
+              copies: printConfig.copies,
+            }}
+            fullPageHref={`/editor/${encodeURIComponent(editingPdf.documentId)}`}
+            onSaveDraft={(payload) => {
+              const editedFile = new File(
+                [toExactArrayBuffer(payload.pdfBytes)],
+                payload.fileName,
+                { type: "application/pdf" }
+              );
+              replaceUploadFileWithEdited(
+                editingPdf.uploadId,
+                editedFile,
+                payload.pageCount,
+                {
+                  pageSelection: payload.pageSelection,
+                  customPageRange: payload.customPageRange,
+                  selectedPageCount: payload.selectedPageCount,
+                }
+              );
+            }}
+            onClose={() => setEditingPdf(null)}
+          />
+        </div>
+      )}
     </div>
   );
 }

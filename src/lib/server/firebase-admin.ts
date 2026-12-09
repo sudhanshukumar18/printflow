@@ -60,6 +60,11 @@ export function getAdminDb(): Firestore | null {
   const app = getFirebaseAdminApp();
   if (!app) return null;
   adminDb = getFirestore(app);
+  try {
+    adminDb.settings({ ignoreUndefinedProperties: true });
+  } catch {
+    // Settings may already be locked on hot reload
+  }
   return adminDb;
 }
 

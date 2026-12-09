@@ -28,6 +28,7 @@ import {
   FileCheck2,
   AlertTriangle,
   Wand2,
+  Pencil,
 } from "lucide-react";
 import type {
   PrintOrder,
@@ -37,6 +38,11 @@ import type {
   OrderFileVersion,
   OrderActivityEvent,
 } from "@/lib/types";
+import { DocumentEditor, type EditorToolTab } from "@/components/editor/document-editor";
+import {
+  loadOrderPdfForEditor,
+  resolveOwnerOrderEditPermission,
+} from "@/lib/editor-client";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { resolveStorageDownloadUrl } from "@/lib/storage-service";
 import {
@@ -95,11 +101,21 @@ export function OrderInspectModal({
   const [selectedPrinter, setSelectedPrinter] = useState("HP LaserJet 4050");
   const [activePreview, setActivePreview] = useState<{
     name: string;
+    fileId?: string;
     url?: string;
     mime?: string;
     storagePath?: string;
     loading?: boolean;
   } | null>(null);
+  const [ownerEditor, setOwnerEditor] = useState<{
+    documentId: string;
+    fileName: string;
+    bytes: Uint8Array;
+    initialTab: EditorToolTab;
+    readOnlyWarning: string | null;
+  } | null>(null);
+  const [ownerEditorOpeningKey, setOwnerEditorOpeningKey] = useState<string | null>(null);
+  const [ownerEditorError, setOwnerEditorError] = useState<string | null>(null);
   const [smartPrintLoading, setSmartPrintLoading] = useState(false);
   const [smartPrintError, setSmartPrintError] = useState<{
     message: string;
@@ -159,7 +175,9 @@ export function OrderInspectModal({
     document.body.style.overflow = "hidden";
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (activePreview) {
+      if (ownerEditor) {
+        setOwnerEditor(null);
+      } else if (activePreview) {
         setActivePreview(null);
       } else if (showPrintConfirm) {
         setShowPrintConfirm(false);
@@ -172,7 +190,7 @@ export function OrderInspectModal({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [activePreview, showPrintConfirm, onClose]);
+  }, [ownerEditor, activePreview, showPrintConfirm, onClose]);
 
   const isNew =
     order.status === "SUBMITTED" ||
@@ -204,6 +222,7 @@ export function OrderInspectModal({
             order.files?.[idx];
           return {
             id: item.id || `${idx}`,
+            fileId: matchedFile?.fileId || item.documentId,
             name: item.documentName,
             pages: item.pageCount || 1,
             copies: item.copies || copies,
@@ -214,6 +233,7 @@ export function OrderInspectModal({
         })
       : (order.files || []).map((f, idx) => ({
           id: f.fileId || `${idx}`,
+          fileId: f.fileId || `${idx}`,
           name: f.fileName,
           pages: f.pageCount || 1,
           copies,
@@ -260,14 +280,14 @@ ${displayFiles
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleOpenPreview = async (file: { name: string; url?: string; mime?: string; storagePath?: string }) => {
+  const handleOpenPreview = async (file: { name: string; fileId?: string; url?: string; mime?: string; storagePath?: string }) => {
     if (file.url) {
-      setActivePreview({ name: file.name, url: file.url, mime: file.mime, storagePath: file.storagePath, loading: false });
+      setActivePreview({ name: file.name, fileId: file.fileId, url: file.url, mime: file.mime, storagePath: file.storagePath, loading: false });
       return;
     }
 
     if (file.storagePath) {
-      setActivePreview({ name: file.name, mime: file.mime, storagePath: file.storagePath, loading: true });
+      setActivePreview({ name: file.name, fileId: file.fileId, mime: file.mime, storagePath: file.storagePath, loading: true });
       const resolvedUrl = await resolveStorageDownloadUrl(file.storagePath);
       setActivePreview((prev) =>
         prev && prev.name === file.name
@@ -277,7 +297,46 @@ ${displayFiles
       return;
     }
 
-    setActivePreview({ name: file.name, mime: file.mime, loading: false });
+    setActivePreview({ name: file.name, fileId: file.fileId, mime: file.mime, loading: false });
+  };
+
+  const handleOpenOwnerEditor = async (opts?: {
+    fileId?: string;
+    versionId?: string;
+    toolTab?: EditorToolTab;
+    key?: string;
+  }) => {
+    const key = opts?.key || opts?.fileId || opts?.versionId || "smart-print";
+    setOwnerEditorError(null);
+    setOwnerEditorOpeningKey(key);
+    try {
+      const loaded = await loadOrderPdfForEditor({
+        order,
+        fileId: opts?.fileId,
+        versionId: opts?.versionId,
+        fileVersions,
+        trackingToken: order.trackingToken || null,
+      });
+      const perm = resolveOwnerOrderEditPermission(order);
+      setActivePreview(null);
+      setOwnerEditor({
+        documentId: loaded.fileId || `order_${order.id}`,
+        fileName: loaded.fileName,
+        bytes: loaded.bytes,
+        initialTab: opts?.toolTab || "selection",
+        readOnlyWarning: isReadOnly
+          ? "Preview-only shop view: saving edits back to this order is disabled."
+          : perm.allowed
+            ? null
+            : perm.reason,
+      });
+    } catch (err) {
+      setOwnerEditorError(
+        err instanceof Error ? err.message : "Failed to load PDF into Document Editor."
+      );
+    } finally {
+      setOwnerEditorOpeningKey(null);
+    }
   };
 
   const handleDownloadFile = async (file: { name: string; url?: string; storagePath?: string }) => {
@@ -680,7 +739,41 @@ ${displayFiles
                     </div>
                   </div>
 
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                    {(file.name.toLowerCase().endsWith(".pdf") ||
+                      file.mime === "application/pdf") &&
+                      !order.documentPurged && (
+                        <button
+                          type="button"
+                          disabled={ownerEditorOpeningKey === (file.fileId || file.id)}
+                          onClick={() =>
+                            void handleOpenOwnerEditor({
+                              fileId: file.fileId,
+                              key: file.fileId || file.id,
+                            })
+                          }
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5,
+                            padding: "6px 11px",
+                            borderRadius: 9,
+                            border: "1px solid #fecdd3",
+                            background: "#fff1f2",
+                            color: "#be123c",
+                            fontSize: 12,
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {ownerEditorOpeningKey === (file.fileId || file.id) ? (
+                            <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} />
+                          ) : (
+                            <Pencil size={12} />
+                          )}
+                          <span>Edit PDF</span>
+                        </button>
+                      )}
                     <button
                       type="button"
                       onClick={() => void handleOpenPreview(file)}
@@ -925,7 +1018,53 @@ ${displayFiles
                         : "Prepare Print-Ready PDF"}
                   </span>
                 </button>
+                {!order.documentPurged && (
+                  <button
+                    type="button"
+                    disabled={ownerEditorOpeningKey === "smart-print"}
+                    onClick={() =>
+                      void handleOpenOwnerEditor({ key: "smart-print" })
+                    }
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                      padding: "9px 13px",
+                      borderRadius: 10,
+                      border: "1px solid #fecdd3",
+                      background: "#fff1f2",
+                      color: "#be123c",
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {ownerEditorOpeningKey === "smart-print" ? (
+                      <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} />
+                    ) : (
+                      <Pencil size={14} />
+                    )}
+                    <span>Edit PDF</span>
+                  </button>
+                )}
               </div>
+
+              {ownerEditorError && (
+                <div
+                  style={{
+                    marginTop: 10,
+                    padding: "8px 10px",
+                    borderRadius: 9,
+                    background: "#fef2f2",
+                    border: "1px solid #fecaca",
+                    fontSize: 12,
+                    color: "#b91c1c",
+                  }}
+                >
+                  {ownerEditorError}
+                </div>
+              )}
 
               {order.documentPurged && (
                 <div
@@ -1443,30 +1582,55 @@ ${displayFiles
                   <span>Reject Order</span>
                 </button>
                 {!isActionRequired && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdateStatus(order.id, "ACCEPTED");
-                      onClose();
-                    }}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 6,
-                      padding: "9px 18px",
-                      borderRadius: 10,
-                      border: "none",
-                      background: "var(--pf-accent-gradient, linear-gradient(135deg, #2563eb, #4f46e5))",
-                      color: "#ffffff",
-                      fontSize: 13,
-                      fontWeight: 700,
-                      cursor: "pointer",
-                      boxShadow: "0 4px 14px var(--pf-accent-shadow, rgba(37, 99, 235, 0.28))",
-                    }}
-                  >
-                    <Check size={16} />
-                    <span>{isCustomerResponded ? "Accept After Response" : "Accept Order"}</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateStatus(order.id, "ACCEPTED");
+                        onClose();
+                      }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        padding: "9px 15px",
+                        borderRadius: 10,
+                        border: "1px solid #bfdbfe",
+                        background: "#eff6ff",
+                        color: "#1d4ed8",
+                        fontSize: 13,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Check size={15} />
+                      <span>{isCustomerResponded ? "Accept After Response" : "Accept Order"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateStatus(order.id, "ACCEPTED");
+                        setShowPrintConfirm(true);
+                      }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        padding: "9px 18px",
+                        borderRadius: 10,
+                        border: "none",
+                        background: "var(--pf-accent-gradient, linear-gradient(135deg, #2563eb, #4f46e5))",
+                        color: "#ffffff",
+                        fontSize: 13,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        boxShadow: "0 4px 14px var(--pf-accent-shadow, rgba(37, 99, 235, 0.28))",
+                      }}
+                    >
+                      <Printer size={15} />
+                      <span>Accept &amp; Print</span>
+                    </button>
+                  </>
                 )}
               </>
             )}
@@ -1856,7 +2020,37 @@ ${displayFiles
                 </div>
               )}
 
-              <div style={{ display: "flex", gap: 10 }}>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                {isPdfPreview && !order.documentPurged && (
+                  <button
+                    type="button"
+                    disabled={ownerEditorOpeningKey === "preview-modal"}
+                    onClick={() =>
+                      void handleOpenOwnerEditor({
+                        fileId: activePreview.fileId,
+                        key: "preview-modal",
+                      })
+                    }
+                    style={{
+                      flex: 1,
+                      padding: "9px 14px",
+                      borderRadius: 10,
+                      border: "1px solid #fecdd3",
+                      background: "#fff1f2",
+                      color: "#be123c",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 6,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Pencil size={14} />
+                    <span>Edit PDF</span>
+                  </button>
+                )}
                 {previewUrl && (
                   <>
                     <a
@@ -1928,6 +2122,61 @@ ${displayFiles
           </div>
         );
       })()}
+
+      {/* Advanced PDF Document Editor Overlay */}
+      {ownerEditor && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100040,
+            background: "#f8fafc",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <DocumentEditor
+            documentId={ownerEditor.documentId}
+            initialFileName={ownerEditor.fileName}
+            initialBytes={ownerEditor.bytes}
+            initialToolTab={ownerEditor.initialTab}
+            readOnlyWarning={ownerEditor.readOnlyWarning}
+            initialPrintConfig={{
+              pageSelection: order.printSettings?.pageSelection,
+              customPageRange: order.printSettings?.customPageRange,
+              copies: order.printSettings?.copies,
+            }}
+            fullPageHref={`/editor/${encodeURIComponent(ownerEditor.documentId)}?orderId=${encodeURIComponent(order.id)}&fileId=${encodeURIComponent(ownerEditor.documentId)}`}
+            orderContext={{
+              order,
+              fileVersions,
+              actorRole: user?.role === "ADMIN" ? "ADMIN" : "OWNER",
+              trackingToken: order.trackingToken || null,
+              onOrderSaved: (res) => {
+                syncOrderRecord({ id: order.id, ...res.order });
+                setFileVersions((prev) => {
+                  const nextVersion = res.fileVersion;
+                  const updated = prev.map((v) =>
+                    nextVersion.isActivePrintSource
+                      ? { ...v, isActivePrintSource: false }
+                      : v
+                  );
+                  return [...updated, nextVersion];
+                });
+                setActivityLog((prev) => [...prev, res.activity]);
+                setSmartPrintResult(null);
+              },
+              onAcceptOrderAndPrint: (id) => {
+                onUpdateStatus(id, "ACCEPTED");
+                setShowPrintConfirm(true);
+              },
+              onOpenPrintModal: () => {
+                setShowPrintConfirm(true);
+              },
+            }}
+            onClose={() => setOwnerEditor(null)}
+          />
+        </div>
+      )}
     </div>
   );
 

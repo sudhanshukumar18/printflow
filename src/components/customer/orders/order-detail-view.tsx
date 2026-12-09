@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft, Check, Loader2, Circle, Clock, CheckCircle2,
-  MessageSquare, ShieldAlert
+  MessageSquare, ShieldAlert, Lock, Pencil,
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
@@ -11,7 +11,14 @@ import { formatCurrency, formatDate, hashTrackingToken } from "@/lib/utils";
 import {
   fetchOrderIssuesBundle,
   getLocalIssuesBundle,
+  getTrackingTokenForOrder,
 } from "@/lib/issue-client";
+import {
+  loadOrderPdfForEditor,
+  loadShopPostAcceptEditSettingClient,
+  resolveCustomerOrderEditPermission,
+} from "@/lib/editor-client";
+import { DocumentEditor } from "@/components/editor/document-editor";
 import { CustomerIssuePanel } from "./customer-issue-panel";
 import {
   PAPER_SIZE_LABELS,
@@ -66,6 +73,14 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
     : "";
   const [loadedKey, setLoadedKey] = useState<string>("");
   const issuesLoading = Boolean(order) && loadedKey !== fetchKey;
+  const [allowPostAcceptEdits, setAllowPostAcceptEdits] = useState(false);
+  const [editorLoadingId, setEditorLoadingId] = useState<string | null>(null);
+  const [editorLoadError, setEditorLoadError] = useState<string | null>(null);
+  const [editingDoc, setEditingDoc] = useState<{
+    documentId: string;
+    fileName: string;
+    bytes: Uint8Array;
+  } | null>(null);
 
   const latestOrderRef = useRef(order);
   const latestSyncRef = useRef(syncOrderRecord);
@@ -98,6 +113,20 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
       cancelled = true;
     };
   }, [fetchKey]);
+
+  const targetShopId = order?.printCenterId || order?.shopId || "";
+  useEffect(() => {
+    if (!targetShopId) return;
+    let cancelled = false;
+    loadShopPostAcceptEditSettingClient(targetShopId)
+      .then((allowed) => {
+        if (!cancelled) setAllowPostAcceptEdits(allowed);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [targetShopId]);
 
   const isAuthorized = React.useMemo(() => {
     if (!order) return false;
@@ -580,36 +609,231 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
       </div>
 
       {/* Documents List */}
-      {items.length > 0 && (
+      {(items.length > 0 || (order.files && order.files.length > 0)) && (() => {
+        const customerEditPerm = resolveCustomerOrderEditPermission(
+          order,
+          allowPostAcceptEdits
+        );
+        const trackingToken = getTrackingTokenForOrder(order);
+
+        const openCustomerEditor = async (fileId?: string, key?: string) => {
+          setEditorLoadError(null);
+          setEditorLoadingId(key || fileId || "default");
+          try {
+            const loaded = await loadOrderPdfForEditor({
+              order,
+              fileId,
+              fileVersions,
+              trackingToken,
+            });
+            setEditingDoc({
+              documentId: loaded.fileId || `order_${order.id}`,
+              fileName: loaded.fileName,
+              bytes: loaded.bytes,
+            });
+          } catch (err) {
+            setEditorLoadError(
+              err instanceof Error ? err.message : "Failed to load PDF for editing."
+            );
+          } finally {
+            setEditorLoadingId(null);
+          }
+        };
+
+        return (
         <div className="pf-glass pf-animate-in pf-animate-in-delay-3" style={{ padding: 20 }}>
-          <h3
-            style={{
-              fontSize: 12,
-              fontWeight: 800,
-              color: "var(--pf-text-tertiary)",
-              textTransform: "uppercase",
-              letterSpacing: "0.06em",
-              marginBottom: 12,
-            }}
-          >
-            DOCUMENTS
-          </h3>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+            <h3
+              style={{
+                fontSize: 12,
+                fontWeight: 800,
+                color: "var(--pf-text-tertiary)",
+                textTransform: "uppercase",
+                letterSpacing: "0.06em",
+                margin: 0,
+              }}
+            >
+              DOCUMENTS
+            </h3>
+            {isAuthorized && !customerEditPerm.allowed && (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  color: "#64748b",
+                  background: "#f1f5f9",
+                  padding: "4px 9px",
+                  borderRadius: 999,
+                }}
+                title={customerEditPerm.reason}
+              >
+                <Lock size={11} />
+                <span>Editing locked ({order.status})</span>
+              </span>
+            )}
+          </div>
+
+          {editorLoadError && (
+            <div
+              style={{
+                marginBottom: 10,
+                padding: "8px 12px",
+                borderRadius: 10,
+                background: "#fef2f2",
+                border: "1px solid #fecaca",
+                color: "#b91c1c",
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              {editorLoadError}
+            </div>
+          )}
 
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            {items.map((item) => (
+            {items.length > 0 ? items.map((item) => {
+              const matchedFile =
+                order.files?.find(
+                  (f) => f.fileId === item.documentId || f.fileName === item.documentName
+                ) || order.files?.[0];
+              const isPdf =
+                item.documentName.toLowerCase().endsWith(".pdf") ||
+                matchedFile?.fileType === "application/pdf";
+              return (
               <div key={item.id} style={{ paddingBottom: 10, borderBottom: "1px solid var(--pf-border-subtle)" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 4 }}>
                   <span style={{ fontSize: 14, fontWeight: 700 }}>{item.documentName}</span>
-                  <span style={{ fontSize: 13, color: "var(--pf-text-secondary)" }}>
-                    {item.pageCount || 1} {item.pageCount === 1 ? "page" : "pages"}
-                  </span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: 13, color: "var(--pf-text-secondary)" }}>
+                      {item.pageCount || 1} {item.pageCount === 1 ? "page" : "pages"}
+                    </span>
+                    {isAuthorized && isPdf && customerEditPerm.allowed && (
+                      <button
+                        type="button"
+                        disabled={editorLoadingId === (matchedFile?.fileId || item.id)}
+                        onClick={() =>
+                          void openCustomerEditor(matchedFile?.fileId, matchedFile?.fileId || item.id)
+                        }
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 5,
+                          padding: "5px 10px",
+                          borderRadius: 9,
+                          border: "1px solid #fecdd3",
+                          background: "#fff1f2",
+                          color: "#be123c",
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {editorLoadingId === (matchedFile?.fileId || item.id) ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <Pencil size={12} />
+                        )}
+                        <span>Edit PDF</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div style={{ fontSize: 12, color: "var(--pf-text-tertiary)" }}>
                   {PAPER_SIZE_LABELS[item.paperSize]} • {COLOR_MODE_LABELS[item.colorMode]} • {SIDES_LABELS[item.sides]} • {item.copies} {item.copies === 1 ? "copy" : "copies"}
                 </div>
               </div>
-            ))}
+              );
+            }) : (order.files || []).map((f, idx) => {
+              const isPdf =
+                f.fileName.toLowerCase().endsWith(".pdf") ||
+                f.fileType === "application/pdf";
+              return (
+              <div key={f.fileId || idx} style={{ paddingBottom: 10, borderBottom: "1px solid var(--pf-border-subtle)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 700 }}>{f.fileName}</div>
+                  <div style={{ fontSize: 12, color: "var(--pf-text-tertiary)" }}>
+                    {f.pageCount || 1} {(f.pageCount || 1) === 1 ? "page" : "pages"}
+                  </div>
+                </div>
+                {isAuthorized && isPdf && customerEditPerm.allowed && (
+                  <button
+                    type="button"
+                    disabled={editorLoadingId === (f.fileId || `${idx}`)}
+                    onClick={() => void openCustomerEditor(f.fileId, f.fileId || `${idx}`)}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      padding: "6px 11px",
+                      borderRadius: 9,
+                      border: "1px solid #fecdd3",
+                      background: "#fff1f2",
+                      color: "#be123c",
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {editorLoadingId === (f.fileId || `${idx}`) ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <Pencil size={12} />
+                    )}
+                    <span>Edit PDF</span>
+                  </button>
+                )}
+              </div>
+              );
+            })}
           </div>
+        </div>
+        );
+      })()}
+
+      {editingDoc && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100020,
+            background: "#f8fafc",
+          }}
+        >
+          <DocumentEditor
+            documentId={editingDoc.documentId}
+            initialFileName={editingDoc.fileName}
+            initialBytes={editingDoc.bytes}
+            initialPrintConfig={{
+              pageSelection: order.printSettings?.pageSelection,
+              customPageRange: order.printSettings?.customPageRange,
+              copies: order.printSettings?.copies,
+            }}
+            fullPageHref={`/editor/${encodeURIComponent(editingDoc.documentId)}?orderId=${encodeURIComponent(order.id)}&fileId=${encodeURIComponent(editingDoc.documentId)}${getTrackingTokenForOrder(order) ? `&token=${encodeURIComponent(getTrackingTokenForOrder(order) || "")}` : ""}`}
+            orderContext={{
+              order,
+              fileVersions,
+              actorRole: "CUSTOMER",
+              allowCustomerPostAcceptEdits: allowPostAcceptEdits,
+              trackingToken: getTrackingTokenForOrder(order),
+              onOrderSaved: (res) => {
+                syncOrderRecord({ id: order.id, ...res.order });
+                setFileVersions((prev) => {
+                  const nextVersion = res.fileVersion;
+                  const existing = prev.map((v) =>
+                    nextVersion.isActivePrintSource
+                      ? { ...v, isActivePrintSource: false }
+                      : v
+                  );
+                  return [...existing, nextVersion];
+                });
+                setActivityLog((prev) => [...prev, res.activity]);
+              },
+            }}
+            onClose={() => setEditingDoc(null)}
+          />
         </div>
       )}
     </div>

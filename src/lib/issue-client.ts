@@ -124,6 +124,35 @@ function saveLocalIssuesBundle(orderId: string, bundle: OrderIssuesBundle): void
 }
 
 /**
+ * Persists a locally edited PDF version into the localStorage version/activity store
+ * so Smart Print and Order Details resolve the active edited PDF in offline/dev mode.
+ */
+export function recordLocalEditedFileVersion(
+  order: PrintOrder,
+  newVersion: OrderFileVersion,
+  activity: OrderActivityEvent
+): void {
+  const existing = getLocalIssuesBundle(order);
+  const nextVersions = existing.fileVersions
+    .filter((v) => v.versionId !== newVersion.versionId)
+    .map((v) =>
+      newVersion.isActivePrintSource ? { ...v, isActivePrintSource: false } : v
+    );
+  nextVersions.push(newVersion);
+
+  const nextActivity = [
+    ...existing.activity.filter((a) => a.activityId !== activity.activityId),
+    activity,
+  ];
+
+  saveLocalIssuesBundle(order.id, {
+    ...existing,
+    fileVersions: nextVersions,
+    activity: nextActivity,
+  });
+}
+
+/**
  * Fetches issues, file versions, and activity log for an order.
  * Merges server results cleanly and falls back to local storage only when Admin DB is unavailable.
  */
