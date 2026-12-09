@@ -9,7 +9,8 @@ import {
   HardDrive, ShieldCheck, RefreshCw, FileText, Eye, EyeOff, AlertCircle, Zap,
   Calendar, Crown, Sparkles, Lock
 } from "lucide-react";
-import { useUser, useClerk } from "@clerk/nextjs";
+import { useUser } from "@clerk/nextjs";
+import { useClerkConfig } from "@/components/auth/clerk-provider-wrapper";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { useSubscription } from "@/hooks/use-subscription";
@@ -38,10 +39,53 @@ interface OwnerSettingsProps {
   initialTab?: SettingsTab;
 }
 
-export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
+type ClerkUserHandle = ReturnType<typeof useUser>["user"];
+
+interface SavedShopLocalInfo {
+  name?: string;
+  ownerName?: string;
+  phone?: string;
+  address?: string;
+  upiId?: string;
+  openTime?: string;
+  closeTime?: string;
+  autoAccept?: boolean;
+  allowCustomerPostAcceptEdits?: boolean;
+  whatsappAlerts?: boolean;
+  soundAlerts?: boolean;
+  paymentGateway?: {
+    provider?: PaymentGatewayProvider;
+    autoAcceptPaidOrders?: boolean;
+  };
+}
+
+function readSavedShopLocalInfo(): SavedShopLocalInfo {
+  if (typeof window === "undefined") return {};
+  try {
+    const saved = localStorage.getItem("printflow_shop_info");
+    if (saved) return JSON.parse(saved) as SavedShopLocalInfo;
+  } catch { }
+  return {};
+}
+
+export function OwnerSettings(props: OwnerSettingsProps) {
+  const { isConfigured } = useClerkConfig();
+  if (!isConfigured) {
+    return <OwnerSettingsBody {...props} clerkUser={null} />;
+  }
+  return <ClerkBoundOwnerSettings {...props} />;
+}
+
+function ClerkBoundOwnerSettings(props: OwnerSettingsProps) {
   const { user: clerkUser } = useUser();
-  const clerk = useClerk();
-  const { user: authUser, isAdmin, setExternalUser } = useAuth();
+  return <OwnerSettingsBody {...props} clerkUser={clerkUser ?? null} />;
+}
+
+function OwnerSettingsBody({
+  initialTab = "profile",
+  clerkUser,
+}: OwnerSettingsProps & { clerkUser: ClerkUserHandle }) {
+  const { user: authUser, setExternalUser } = useAuth();
   const {
     status: subscriptionStatus,
     planName: activePlanName,
@@ -63,67 +107,78 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
     (authUser && isUserAdmin(authUser))
   );
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
-    if (initialTab === "data") {
-      return isPlatformAdmin ? "data" : "profile";
+  const [selectedTab, setSelectedTab] = useState<SettingsTab>(() => {
+    if (initialTab === "data" && !isPlatformAdmin) {
+      return "profile";
     }
     return initialTab;
   });
 
   useEffect(() => {
-    if (initialTab) {
-      if (initialTab === "data" && !isPlatformAdmin) {
-        setActiveTab("profile");
-      } else {
-        setActiveTab(initialTab);
-      }
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || !initialTab) return;
+      setSelectedTab(initialTab === "data" && !isPlatformAdmin ? "profile" : initialTab);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [initialTab, isPlatformAdmin]);
 
-  useEffect(() => {
-    if (activeTab === "data" && !isPlatformAdmin) {
-      setActiveTab("profile");
-    }
-  }, [activeTab, isPlatformAdmin]);
+  const activeTab: SettingsTab =
+    selectedTab === "data" && !isPlatformAdmin ? "profile" : selectedTab;
+  const setActiveTab = setSelectedTab;
 
-  const [currentTheme, setCurrentTheme] = useState<ThemeId>("violet");
+  const [currentTheme, setCurrentTheme] = useState<ThemeId>(() => getSavedThemeId());
 
-  // Profile fields (Screenshot 3)
+  // Profile fields
   const [displayName, setDisplayName] = useState(() => {
-    try {
-      const saved = localStorage.getItem("printflow_shop_info");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.ownerName && parsed.ownerName.trim()) {
-          return parsed.ownerName.trim();
-        }
-      }
-    } catch { }
+    const parsed = readSavedShopLocalInfo();
+    if (parsed.ownerName && parsed.ownerName.trim()) {
+      return parsed.ownerName.trim();
+    }
     return clerkUser?.fullName || clerkUser?.firstName || authUser?.fullName || "sudhanshu kumar";
   });
   const emailAddress = clerkUser?.primaryEmailAddress?.emailAddress || authUser?.email || "aeonslab@gmail.com";
-  const [phoneNumber, setPhoneNumber] = useState("+91 98765 43210");
+  const [phoneNumber, setPhoneNumber] = useState(() => readSavedShopLocalInfo().phone || "+91 98765 43210");
 
   // Shop Business details
-  const [shopName, setShopName] = useState(DEMO_PRINT_CENTER.name);
-  const [shopAddress, setShopAddress] = useState(DEMO_PRINT_CENTER.address);
-  const [shopPhone, setShopPhone] = useState(DEMO_PRINT_CENTER.phone);
-  const [upiId, setUpiId] = useState("quickprint@okhdfcbank");
-  const [openTime, setOpenTime] = useState("08:30");
-  const [closeTime, setCloseTime] = useState("21:00");
+  const [shopName, setShopName] = useState(() => readSavedShopLocalInfo().name || DEMO_PRINT_CENTER.name);
+  const [shopAddress, setShopAddress] = useState(() => readSavedShopLocalInfo().address || DEMO_PRINT_CENTER.address);
+  const [shopPhone, setShopPhone] = useState(() => readSavedShopLocalInfo().phone || DEMO_PRINT_CENTER.phone);
+  const [upiId, setUpiId] = useState(() => readSavedShopLocalInfo().upiId || "quickprint@okhdfcbank");
+  const [openTime, setOpenTime] = useState(() => readSavedShopLocalInfo().openTime || "08:30");
+  const [closeTime, setCloseTime] = useState(() => readSavedShopLocalInfo().closeTime || "21:00");
 
   // Online ordering & alerts
-  const [autoAccept, setAutoAccept] = useState(false);
-  const [allowCustomerPostAcceptEdits, setAllowCustomerPostAcceptEdits] = useState(false);
-  const [whatsappAlerts, setWhatsappAlerts] = useState(true);
-  const [soundAlerts, setSoundAlerts] = useState(true);
+  const [autoAccept, setAutoAccept] = useState(() => {
+    const val = readSavedShopLocalInfo().autoAccept;
+    return typeof val === "boolean" ? val : false;
+  });
+  const [allowCustomerPostAcceptEdits, setAllowCustomerPostAcceptEdits] = useState(() => {
+    const val = readSavedShopLocalInfo().allowCustomerPostAcceptEdits;
+    return typeof val === "boolean" ? val : false;
+  });
+  const [whatsappAlerts, setWhatsappAlerts] = useState(() => {
+    const val = readSavedShopLocalInfo().whatsappAlerts;
+    return typeof val === "boolean" ? val : true;
+  });
+  const [soundAlerts, setSoundAlerts] = useState(() => {
+    const val = readSavedShopLocalInfo().soundAlerts;
+    return typeof val === "boolean" ? val : true;
+  });
   const [customerUrl, setCustomerUrl] = useState("http://localhost:3000/?store=quickprint");
   const [linkCopied, setLinkCopied] = useState(false);
   const [showStandeeModal, setShowStandeeModal] = useState(false);
 
   // Payment Gateway Auto-Verification State
-  const [gatewayProvider, setGatewayProvider] = useState<PaymentGatewayProvider>("NONE");
-  const [autoAcceptPaidOrders, setAutoAcceptPaidOrders] = useState(true);
+  const [gatewayProvider, setGatewayProvider] = useState<PaymentGatewayProvider>(
+    () => readSavedShopLocalInfo().paymentGateway?.provider || "NONE"
+  );
+  const [autoAcceptPaidOrders, setAutoAcceptPaidOrders] = useState(() => {
+    const val = readSavedShopLocalInfo().paymentGateway?.autoAcceptPaidOrders;
+    return typeof val === "boolean" ? val : true;
+  });
   const [gatewayStatus, setGatewayStatus] = useState<{
     RAZORPAY?: { configured: boolean; webhookSecretConfigured?: boolean };
     CASHFREE?: { configured: boolean; env?: string };
@@ -145,7 +200,6 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
   const [toastMessage, setToastMessage] = useState("");
 
   useEffect(() => {
-    setCurrentTheme(getSavedThemeId());
     const handleThemeChange = (e: Event) => {
       const customEvent = e as CustomEvent<{ themeId: ThemeId }>;
       if (customEvent.detail?.themeId) {
@@ -164,43 +218,29 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
   };
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || typeof window === "undefined") return;
       const slug = slugify(shopName) || "quickprint";
       setCustomerUrl(`${window.location.origin}/?store=${slug}`);
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [shopName]);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("printflow_shop_info");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.name) setShopName(parsed.name);
-        if (parsed.ownerName) setDisplayName(parsed.ownerName);
-        if (parsed.phone) {
-          setShopPhone(parsed.phone);
-          setPhoneNumber(parsed.phone);
-        }
-        if (parsed.address) setShopAddress(parsed.address);
-        if (parsed.upiId) setUpiId(parsed.upiId);
-        if (parsed.openTime) setOpenTime(parsed.openTime);
-        if (parsed.closeTime) setCloseTime(parsed.closeTime);
-        if (typeof parsed.autoAccept === "boolean") setAutoAccept(parsed.autoAccept);
-        if (typeof parsed.allowCustomerPostAcceptEdits === "boolean") {
-          setAllowCustomerPostAcceptEdits(parsed.allowCustomerPostAcceptEdits);
-        }
-        if (typeof parsed.whatsappAlerts === "boolean") setWhatsappAlerts(parsed.whatsappAlerts);
-        if (typeof parsed.soundAlerts === "boolean") setSoundAlerts(parsed.soundAlerts);
-        if (parsed.paymentGateway?.provider) {
-          setGatewayProvider(parsed.paymentGateway.provider);
-          if (typeof parsed.paymentGateway.autoAcceptPaidOrders === "boolean") {
-            setAutoAcceptPaidOrders(parsed.paymentGateway.autoAcceptPaidOrders);
-          }
-        }
-      } else if (clerkUser?.fullName) {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const parsed = readSavedShopLocalInfo();
+      if (!parsed.ownerName && clerkUser?.fullName) {
         setDisplayName(clerkUser.fullName);
       }
-    } catch { }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [clerkUser]);
 
   useEffect(() => {
@@ -324,12 +364,16 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
       setConfirmPassword("");
       setPasswordError("");
       showToast("Password changed successfully!");
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Failed to update password:", err);
+      const clerkErr = err as {
+        errors?: Array<{ longMessage?: string; message?: string }>;
+        message?: string;
+      } | null;
       const errMsg =
-        err?.errors?.[0]?.longMessage ||
-        err?.errors?.[0]?.message ||
-        err?.message ||
+        clerkErr?.errors?.[0]?.longMessage ||
+        clerkErr?.errors?.[0]?.message ||
+        clerkErr?.message ||
         "Failed to update password. Please check your current password and try again.";
       setPasswordError(errMsg);
     } finally {
@@ -490,7 +534,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
     { id: "support" as const, label: "Support", icon: HelpCircle },
   ];
 
-  const userInitial = (displayName.charAt(0) || "S").toUpperCase();
+  const userInitial = (String(displayName || "S").trim().charAt(0) || "S").toUpperCase();
 
   return (
     <div className="pf-animate-in" style={{ paddingBottom: 48, width: "100%", maxWidth: "100%" }}>
@@ -761,7 +805,7 @@ export function OwnerSettings({ initialTab = "profile" }: OwnerSettingsProps) {
               {(() => {
                 const allPlans = getSubscriptionPlans().filter((p) => p.active);
                 const matchedPlan =
-                  allPlans.find((p) => p.name.toLowerCase() === activePlanName.toLowerCase()) ||
+                  allPlans.find((p) => (p.name || "").toLowerCase() === (activePlanName || "").toLowerCase()) ||
                   (isTrial ? allPlans.find((p) => p.isDefault || p.price === 0) : undefined);
 
                 const expiryIso = isTrial

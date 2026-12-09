@@ -7,6 +7,7 @@ import {
   Sparkles, KeyRound, Mail, AlertCircle
 } from "lucide-react";
 import { useUser, useClerk } from "@clerk/nextjs";
+import { useClerkConfig } from "@/components/auth/clerk-provider-wrapper";
 import { useAuth } from "@/contexts/auth-context";
 import { DEMO_PRINT_CENTER } from "@/lib/mock-data";
 
@@ -15,41 +16,93 @@ interface ShopOwnerProfileModalProps {
   onNavigateSettings?: () => void;
 }
 
-export function ShopOwnerProfileModal({ onClose, onNavigateSettings }: ShopOwnerProfileModalProps) {
+type ClerkUserHandle = ReturnType<typeof useUser>["user"];
+
+interface SavedModalShopInfo {
+  name?: string;
+  ownerName?: string;
+  phone?: string;
+  address?: string;
+  upiId?: string;
+  openTime?: string;
+  closeTime?: string;
+}
+
+function readSavedModalShopInfo(): SavedModalShopInfo {
+  if (typeof window === "undefined") return {};
+  try {
+    const saved = localStorage.getItem("printflow_shop_info");
+    if (saved) return JSON.parse(saved) as SavedModalShopInfo;
+  } catch {}
+  return {};
+}
+
+export function ShopOwnerProfileModal(props: ShopOwnerProfileModalProps) {
+  const { isConfigured } = useClerkConfig();
+  if (!isConfigured) {
+    return <ShopOwnerProfileModalBody {...props} clerkUser={null} openClerkProfile={null} />;
+  }
+  return <ClerkBoundShopOwnerProfileModal {...props} />;
+}
+
+function ClerkBoundShopOwnerProfileModal(props: ShopOwnerProfileModalProps) {
   const { user: clerkUser } = useUser();
   const clerk = useClerk();
+  return (
+    <ShopOwnerProfileModalBody
+      {...props}
+      clerkUser={clerkUser ?? null}
+      openClerkProfile={() => {
+        if (clerk && clerk.openUserProfile) {
+          clerk.openUserProfile();
+        }
+      }}
+    />
+  );
+}
+
+function ShopOwnerProfileModalBody({
+  onClose,
+  onNavigateSettings,
+  clerkUser,
+  openClerkProfile,
+}: ShopOwnerProfileModalProps & {
+  clerkUser: ClerkUserHandle;
+  openClerkProfile: (() => void) | null;
+}) {
   const { user: authUser, setExternalUser } = useAuth();
 
   const [activeTab, setActiveTab] = useState<"business" | "clerk">("business");
 
   // Shop Business Profile State
-  const [shopName, setShopName] = useState(DEMO_PRINT_CENTER.name);
+  const [shopName, setShopName] = useState(() => readSavedModalShopInfo().name || DEMO_PRINT_CENTER.name);
   const [ownerName, setOwnerName] = useState(
-    clerkUser?.fullName || clerkUser?.firstName || "Shop Owner"
+    () =>
+      readSavedModalShopInfo().ownerName ||
+      clerkUser?.fullName ||
+      clerkUser?.firstName ||
+      authUser?.fullName ||
+      "Shop Owner"
   );
-  const [shopPhone, setShopPhone] = useState(DEMO_PRINT_CENTER.phone);
-  const [shopAddress, setShopAddress] = useState(DEMO_PRINT_CENTER.address);
-  const [upiId, setUpiId] = useState("quickprint@okhdfcbank");
-  const [openTime, setOpenTime] = useState("08:30");
-  const [closeTime, setCloseTime] = useState("21:00");
+  const [shopPhone, setShopPhone] = useState(() => readSavedModalShopInfo().phone || DEMO_PRINT_CENTER.phone);
+  const [shopAddress, setShopAddress] = useState(() => readSavedModalShopInfo().address || DEMO_PRINT_CENTER.address);
+  const [upiId, setUpiId] = useState(() => readSavedModalShopInfo().upiId || "quickprint@okhdfcbank");
+  const [openTime, setOpenTime] = useState(() => readSavedModalShopInfo().openTime || "08:30");
+  const [closeTime, setCloseTime] = useState(() => readSavedModalShopInfo().closeTime || "21:00");
   const [saveSuccess, setSaveSuccess] = useState(false);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("printflow_shop_info");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.name) setShopName(parsed.name);
-        if (parsed.ownerName) setOwnerName(parsed.ownerName);
-        if (parsed.phone) setShopPhone(parsed.phone);
-        if (parsed.address) setShopAddress(parsed.address);
-        if (parsed.upiId) setUpiId(parsed.upiId);
-        if (parsed.openTime) setOpenTime(parsed.openTime);
-        if (parsed.closeTime) setCloseTime(parsed.closeTime);
-      } else if (clerkUser?.fullName) {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const saved = readSavedModalShopInfo();
+      if (!saved.ownerName && clerkUser?.fullName) {
         setOwnerName(clerkUser.fullName);
       }
-    } catch {}
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [clerkUser]);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -107,8 +160,10 @@ export function ShopOwnerProfileModal({ onClose, onNavigateSettings }: ShopOwner
 
   const handleOpenClerkProfile = () => {
     onClose();
-    if (clerk && clerk.openUserProfile) {
-      clerk.openUserProfile();
+    if (openClerkProfile) {
+      openClerkProfile();
+    } else if (onNavigateSettings) {
+      onNavigateSettings();
     }
   };
 

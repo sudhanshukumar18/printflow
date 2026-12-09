@@ -15,6 +15,7 @@ import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { CloudStorageManager } from "./cloud-storage-manager";
 import { PlatformSettingsManager } from "./platform-settings-manager";
+import { SectionErrorBoundary } from "../common/section-error-boundary";
 import { AdminPaymentsTab } from "./tabs/admin-payments-tab";
 import { AdminAnalyticsTab } from "./tabs/admin-analytics-tab";
 import { AdminExpiringTab } from "./tabs/admin-expiring-tab";
@@ -1930,7 +1931,13 @@ export function AdminPanel() {
 
         {/* ════════ TAB: PLATFORM SETTINGS & CONFIGURATION (ADMIN ONLY) ════════ */}
         {activeTab === "settings" && (
-          <PlatformSettingsManager showToast={setToastMessage} />
+          <SectionErrorBoundary
+            sectionName="Platform Settings"
+            resetLabel="Back to Users"
+            onResetAction={() => setActiveTab("users")}
+          >
+            <PlatformSettingsManager showToast={setToastMessage} />
+          </SectionErrorBoundary>
         )}
 
         {/* ════════ TAB: PAYMENTS CONTROL & SUBSCRIPTION LEDGER ════════ */}

@@ -16,6 +16,7 @@ import { OwnerQueue } from "./queue/owner-queue";
 import { OwnerServices } from "./services/owner-services";
 import { OwnerAnalytics } from "./analytics/owner-analytics";
 import { OwnerSettings } from "./settings/owner-settings";
+import { SectionErrorBoundary } from "../common/section-error-boundary";
 import { NotificationsPanel } from "../notifications/notifications-panel";
 import { OrderInspectModal } from "./queue/order-inspect-modal";
 import { ClerkOwnerSidebarFooter } from "../auth/clerk-owner-profile";
@@ -105,7 +106,15 @@ export function OwnerApp() {
       case "analytics":
         return <OwnerAnalytics />;
       case "settings":
-        return <OwnerSettings initialTab={settingsSubtab} />;
+        return (
+          <SectionErrorBoundary
+            sectionName="Shop Settings"
+            resetLabel="Back to Overview"
+            onResetAction={() => setActiveTab("dashboard")}
+          >
+            <OwnerSettings initialTab={settingsSubtab} />
+          </SectionErrorBoundary>
+        );
     }
   };
 
