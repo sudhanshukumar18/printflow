@@ -23,13 +23,9 @@ import {
   User as UserIcon,
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
+import { useClerkConfig } from "@/components/auth/clerk-provider-wrapper";
 
 export type AuthMode = "sign-in" | "sign-up";
-
-function isClerkClientConfigured(): boolean {
-  const key = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
-  return Boolean(key) && !key?.includes("placeholder");
-}
 
 function GoogleGlyph() {
   return (
@@ -1293,6 +1289,21 @@ function LocalCustomAuthPanel({ initialMode }: { initialMode: AuthMode }) {
           </span>
         )}
       </div>
+
+      <div className="rounded-xl border border-slate-200/80 bg-slate-50 px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-600 flex items-start gap-2">
+        <ShieldCheck size={14} className="shrink-0 mt-0.5 text-slate-400" />
+        <span>
+          Google Sign-In activates automatically once Clerk environment keys (
+          <code className="font-mono text-[10px] text-slate-700">
+            NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+          </code>{" "}
+          &amp;{" "}
+          <code className="font-mono text-[10px] text-slate-700">
+            CLERK_SECRET_KEY
+          </code>
+          ) are configured in this deployment.
+        </span>
+      </div>
     </div>
   );
 }
@@ -1306,7 +1317,7 @@ export function PrintFlowSsoCallbackCard({
 }: {
   label?: string;
 }) {
-  const clerkActive = isClerkClientConfigured();
+  const { isConfigured: clerkActive } = useClerkConfig();
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
       <div className="max-w-sm w-full rounded-3xl bg-white border border-slate-200 p-8 shadow-xl shadow-slate-900/5 text-center space-y-4">
@@ -1332,7 +1343,7 @@ export function PrintFlowAuthExperience({
 }: {
   initialMode?: AuthMode;
 }) {
-  const clerkActive = isClerkClientConfigured();
+  const { isConfigured: clerkActive } = useClerkConfig();
 
   return (
     <PrintFlowAuthShell>

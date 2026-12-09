@@ -9,9 +9,10 @@ import { saveUser, saveShop, getAllShops, getAllUsers, isUserAdmin, slugify } fr
 import { saveUserToDB, saveShopToDB } from "@/lib/db-service";
 import { auth } from "@/lib/firebase";
 
+import { useClerkConfig } from "./clerk-provider-wrapper";
+
 export function ClerkAuthSync() {
-  const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
-  const isConfigured = Boolean(publishableKey) && !publishableKey?.includes("placeholder");
+  const { isConfigured } = useClerkConfig();
 
   if (!isConfigured) {
     return null;

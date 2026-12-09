@@ -11,6 +11,7 @@ import { DEMO_USERS } from "@/lib/mock-data";
 import { isUserAdmin, DEFAULT_ALL_USERS, saveUser, saveShop, slugify } from "@/lib/multi-shop";
 import { calculateTrialExpiry } from "@/lib/subscription";
 import { getCachedPlatformConfig } from "@/lib/db-service";
+import { useClerkConfig } from "@/components/auth/clerk-provider-wrapper";
 
 interface AuthContextType {
   user: User | null;
@@ -28,90 +29,94 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const { isConfigured: isClerkActive } = useClerkConfig();
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   // Default to shop owner for root visits, or customer if store link is used
   useEffect(() => {
-    try {
-      const search = window.location.search;
-      const params = new URLSearchParams(search);
-      const isCustomerLink = params.has("store") || params.has("shop") || params.get("mode") === "customer";
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      try {
+        const search = window.location.search;
+        const params = new URLSearchParams(search);
+        const isCustomerLink = params.has("store") || params.has("shop") || params.get("mode") === "customer";
 
-      if (isCustomerLink) {
-        // Customer link provided by shop owner!
-        const savedContact = localStorage.getItem("printflow_customer_contact");
-        let contactName = "Guest Customer";
-        let contactPhone = "";
-        if (savedContact) {
-          try {
-            const parsed = JSON.parse(savedContact);
-            if (parsed.name) contactName = parsed.name;
-            if (parsed.phone) contactPhone = parsed.phone;
-          } catch {}
-        }
-        const customerUser: User = {
-          id: `customer_guest`,
-          fullName: contactName,
-          email: "guest@quickprint.com",
-          phone: contactPhone,
-          role: "CUSTOMER",
-          printCenterId: "center_001",
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        };
-        setUser(customerUser);
-        localStorage.setItem("printflow_user", JSON.stringify(customerUser));
-      } else {
-        const isClerkActive =
-          Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) &&
-          !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.includes("placeholder");
-
-        if (isClerkActive) {
-          // When Clerk is active, auth is driven by Clerk
-          const savedUser = localStorage.getItem("printflow_user");
-          if (savedUser) {
+        if (isCustomerLink) {
+          // Customer link provided by shop owner!
+          const savedContact = localStorage.getItem("printflow_customer_contact");
+          let contactName = "Guest Customer";
+          let contactPhone = "";
+          if (savedContact) {
             try {
-              const parsed = JSON.parse(savedUser);
-              if (parsed && parsed.id && parsed.id !== "owner_admin") {
-                if (isUserAdmin(parsed)) {
-                  parsed.role = "ADMIN";
-                } else if (parsed.role === "ADMIN") {
-                  parsed.role = "PRINT_CENTER_OWNER";
-                  try {
-                    localStorage.setItem("printflow_user", JSON.stringify(parsed));
-                    localStorage.setItem("printflow_user_role", "PRINT_CENTER_OWNER");
-                  } catch {}
+              const parsed = JSON.parse(savedContact);
+              if (parsed.name) contactName = parsed.name;
+              if (parsed.phone) contactPhone = parsed.phone;
+            } catch {}
+          }
+          const customerUser: User = {
+            id: `customer_guest`,
+            fullName: contactName,
+            email: "guest@quickprint.com",
+            phone: contactPhone,
+            role: "CUSTOMER",
+            printCenterId: "center_001",
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+          setUser(customerUser);
+          localStorage.setItem("printflow_user", JSON.stringify(customerUser));
+        } else {
+          if (isClerkActive) {
+            // When Clerk is active, auth is driven by Clerk
+            const savedUser = localStorage.getItem("printflow_user");
+            if (savedUser) {
+              try {
+                const parsed = JSON.parse(savedUser);
+                if (parsed && parsed.id && parsed.id !== "owner_admin") {
+                  if (isUserAdmin(parsed)) {
+                    parsed.role = "ADMIN";
+                  } else if (parsed.role === "ADMIN") {
+                    parsed.role = "PRINT_CENTER_OWNER";
+                    try {
+                      localStorage.setItem("printflow_user", JSON.stringify(parsed));
+                      localStorage.setItem("printflow_user_role", "PRINT_CENTER_OWNER");
+                    } catch {}
+                  }
+                  setUser(parsed);
+                } else {
+                  setUser(null);
                 }
-                setUser(parsed);
-              } else {
+              } catch {
                 setUser(null);
               }
-            } catch {
+            } else {
               setUser(null);
             }
           } else {
-            setUser(null);
+            // Fallback demo owner only if Clerk keys are not configured
+            let initialUser: User = DEMO_USERS[1];
+            const explicitRole = localStorage.getItem("printflow_user_role");
+            if (explicitRole === "ADMIN" && isUserAdmin(DEFAULT_ALL_USERS[0])) {
+              initialUser = DEFAULT_ALL_USERS[0];
+            }
+            if (!isUserAdmin(initialUser) && initialUser.role === "ADMIN") {
+              initialUser.role = "PRINT_CENTER_OWNER";
+            }
+            setUser(initialUser);
+            localStorage.setItem("printflow_user", JSON.stringify(initialUser));
           }
-        } else {
-          // Fallback demo owner only if Clerk keys are not configured
-          let initialUser: User = DEMO_USERS[1];
-          const explicitRole = localStorage.getItem("printflow_user_role");
-          if (explicitRole === "ADMIN" && isUserAdmin(DEFAULT_ALL_USERS[0])) {
-            initialUser = DEFAULT_ALL_USERS[0];
-          }
-          if (!isUserAdmin(initialUser) && initialUser.role === "ADMIN") {
-            initialUser.role = "PRINT_CENTER_OWNER";
-          }
-          setUser(initialUser);
-          localStorage.setItem("printflow_user", JSON.stringify(initialUser));
         }
+      } catch {
+        setUser(null);
       }
-    } catch {
-      setUser(null);
-    }
-    setIsLoading(false);
-  }, []);
+      setIsLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isClerkActive]);
 
   const login = useCallback(async (email: string, _password: string) => {
     setIsLoading(true);

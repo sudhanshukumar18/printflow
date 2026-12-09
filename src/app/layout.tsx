@@ -19,6 +19,14 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const clerkPublishableKey = (
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ||
+    process.env.CLERK_PUBLISHABLE_KEY ||
+    ""
+  )
+    .replace(/^["']|["']$/g, "")
+    .trim();
+
   return (
     <html lang="en">
       <head>
@@ -27,7 +35,7 @@ export default function RootLayout({
       </head>
       <body>
         <ThemeProvider>
-          <ClerkProviderWrapper>
+          <ClerkProviderWrapper publishableKey={clerkPublishableKey}>
             <AuthProvider>
               <ClerkAuthSync />
               <ServiceWorkerCleanup />

@@ -5,6 +5,8 @@
 
 "use client";
 
+import { isValidClerkPublishableKey } from "@/components/auth/clerk-provider-wrapper";
+
 export {
   useUser,
   useAuth as useClerkAuth,
@@ -19,8 +21,7 @@ export {
 export const authClient = {
   provider: "clerk" as const,
   isConfigured: () =>
-    Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) &&
-    !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.includes("placeholder"),
+    isValidClerkPublishableKey(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY),
 };
 
 export default authClient;

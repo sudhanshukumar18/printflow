@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { UserButton, useUser, useClerk } from "@clerk/nextjs";
 import { Settings, LogOut, ChevronUp } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
+import { useClerkConfig } from "@/components/auth/clerk-provider-wrapper";
 
 interface ClerkOwnerSidebarFooterProps {
   onNavigateTab?: (tab: "dashboard" | "queue" | "services" | "analytics" | "settings") => void;
@@ -11,8 +12,7 @@ interface ClerkOwnerSidebarFooterProps {
 }
 
 export function ClerkOwnerTopNav({ onOpenProfile }: { onOpenProfile?: () => void }) {
-  const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
-  const isConfigured = Boolean(publishableKey) && !publishableKey?.includes("placeholder");
+  const { isConfigured } = useClerkConfig();
 
   if (!isConfigured) return null;
 
@@ -58,8 +58,7 @@ export function ClerkOwnerTopNav({ onOpenProfile }: { onOpenProfile?: () => void
 }
 
 export function ClerkOwnerSidebarFooter({ onNavigateTab, onOpenProfile }: ClerkOwnerSidebarFooterProps) {
-  const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
-  const isConfigured = Boolean(publishableKey) && !publishableKey?.includes("placeholder");
+  const { isConfigured } = useClerkConfig();
 
   if (!isConfigured) {
     return <FallbackOwnerFooter onNavigateTab={onNavigateTab} onOpenProfile={onOpenProfile} />;

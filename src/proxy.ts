@@ -1,9 +1,15 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 
+const publishableKey =
+  process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ||
+  process.env.CLERK_PUBLISHABLE_KEY ||
+  "";
+
 const isClerkConfigured =
-  Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) &&
-  !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.includes("placeholder");
+  Boolean(publishableKey) &&
+  !publishableKey.includes("placeholder") &&
+  publishableKey.trim().startsWith("pk_");
 
 const handler = isClerkConfigured
   ? clerkMiddleware()
