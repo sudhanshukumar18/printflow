@@ -1,5 +1,12 @@
-import { arrayMove } from "@dnd-kit/sortable";
 import { normalizeRightAngle, parseStrictPageRange } from "./smart-print-engine";
+
+function moveArrayItem<T>(items: T[], fromIndex: number, toIndex: number): T[] {
+  const next = items.slice();
+  const [item] = next.splice(fromIndex, 1);
+  if (item === undefined) return next;
+  next.splice(toIndex, 0, item);
+  return next;
+}
 
 export const MAX_EDITOR_HISTORY = 40;
 
@@ -301,7 +308,7 @@ export function reorderPagesByIds(
     return next;
   }
 
-  return arrayMove(pages, activeIdx, overIdx);
+  return moveArrayItem(pages, activeIdx, overIdx);
 }
 
 export type PrintSelectionRule =
