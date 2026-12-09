@@ -660,7 +660,7 @@ export function AdminPanel() {
           </div>
 
           {/* Right: Actions */}
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <Link
               href="/"
               style={{
@@ -674,6 +674,8 @@ export function AdminPanel() {
                 fontSize: 13.5,
                 fontWeight: 600,
                 textDecoration: "none",
+                whiteSpace: "nowrap",
+                flexShrink: 0,
                 transition: "all 0.15s ease",
               }}
             >
@@ -682,6 +684,7 @@ export function AdminPanel() {
             </Link>
 
             <button
+              type="button"
               onClick={() => {
                 reloadData();
                 showToast("System records refreshed from cloud database!");
@@ -697,6 +700,8 @@ export function AdminPanel() {
                 color: "#334155",
                 fontSize: 13.5,
                 fontWeight: 600,
+                whiteSpace: "nowrap",
+                flexShrink: 0,
                 cursor: "pointer",
                 transition: "all 0.15s ease",
               }}
@@ -706,18 +711,21 @@ export function AdminPanel() {
             </button>
 
             <button
+              type="button"
               onClick={() => setShowAddUserModal(true)}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 8,
-                padding: "10px 20px",
+                padding: "10px 18px",
                 borderRadius: "12px",
                 background: "linear-gradient(135deg, #0284c7, #2563eb)",
                 color: "#ffffff",
                 fontSize: 13.5,
                 fontWeight: 700,
                 border: "none",
+                whiteSpace: "nowrap",
+                flexShrink: 0,
                 cursor: "pointer",
                 boxShadow: "0 4px 14px rgba(37, 99, 235, 0.25)",
                 transition: "all 0.15s ease",
@@ -728,19 +736,29 @@ export function AdminPanel() {
             </button>
 
             {/* Notification Bell */}
-            <div
+            <button
+              type="button"
+              aria-label="View expiring accounts"
+              title={
+                topMetrics.expiringSoon > 0
+                  ? `${topMetrics.expiringSoon} account(s) expiring soon`
+                  : "Expiring Soon alerts"
+              }
+              onClick={() => setActiveTab("expiring")}
               style={{
                 width: 42,
                 height: 42,
                 borderRadius: "12px",
                 background: "#ffffff",
                 border: "1px solid #e2e8f0",
-                display: "flex",
+                display: "inline-flex",
                 alignItems: "center",
                 justifyContent: "center",
                 color: "#64748b",
                 position: "relative",
+                flexShrink: 0,
                 cursor: "pointer",
+                transition: "all 0.15s ease",
               }}
             >
               <Bell size={19} />
@@ -757,7 +775,7 @@ export function AdminPanel() {
                   }}
                 />
               )}
-            </div>
+            </button>
           </div>
         </div>
       </header>
@@ -963,14 +981,14 @@ export function AdminPanel() {
             background: "#ffffff",
             borderRadius: "18px",
             border: "1px solid #e2e8f0",
-            padding: "8px 12px",
+            padding: "10px 12px",
             marginBottom: 28,
             boxShadow: "0 2px 10px rgba(0,0,0,0.02)",
             display: "flex",
             alignItems: "center",
-            gap: 6,
-            overflowX: "auto",
-            scrollbarWidth: "none",
+            flexWrap: "wrap",
+            rowGap: 6,
+            columnGap: 6,
           }}
         >
           {[
@@ -993,24 +1011,26 @@ export function AdminPanel() {
             return (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => setActiveTab(tab.id as AdminTab)}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
-                  gap: 8,
-                  padding: "10px 16px",
-                  borderRadius: "12px",
-                  fontSize: 13.5,
+                  gap: 6,
+                  padding: "8px 13px",
+                  borderRadius: "11px",
+                  fontSize: 13,
                   fontWeight: isActive ? 700 : 500,
                   color: isActive ? "#0284c7" : "#475569",
                   background: isActive ? "#e0f2fe" : "transparent",
                   border: isActive ? "1px solid #bae6fd" : "1px solid transparent",
                   cursor: "pointer",
                   whiteSpace: "nowrap",
+                  flexShrink: 0,
                   transition: "all 0.15s ease",
                 }}
               >
-                <Icon size={16} />
+                <Icon size={15} />
                 <span>{tab.label}</span>
                 {tab.count !== undefined && tab.count > 0 && (
                   <span
@@ -1055,7 +1075,7 @@ export function AdminPanel() {
               }}
             >
               {/* Left: Search input */}
-              <div style={{ position: "relative", minWidth: 320, maxWidth: 500, flex: 1 }}>
+              <div style={{ position: "relative", minWidth: 0, maxWidth: 500, flex: "1 1 280px" }}>
                 <Search
                   size={18}
                   color="#94a3b8"
@@ -1086,6 +1106,7 @@ export function AdminPanel() {
                   return (
                     <button
                       key={pill}
+                      type="button"
                       onClick={() => setStatusFilter(pill)}
                       style={{
                         padding: "8px 18px",
@@ -1097,6 +1118,7 @@ export function AdminPanel() {
                         color: isSelected ? "#0284c7" : "#64748b",
                         cursor: "pointer",
                         textTransform: "capitalize",
+                        whiteSpace: "nowrap",
                         transition: "all 0.15s ease",
                       }}
                     >
@@ -1413,6 +1435,7 @@ export function AdminPanel() {
                             <div style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
                               {/* Outreach Button */}
                               <button
+                                type="button"
                                 onClick={() => setSelectedUserForOutreach(u)}
                                 style={{
                                   display: "inline-flex",
@@ -1425,6 +1448,8 @@ export function AdminPanel() {
                                   color: "#16a34a",
                                   fontSize: 13,
                                   fontWeight: 700,
+                                  whiteSpace: "nowrap",
+                                  flexShrink: 0,
                                   cursor: "pointer",
                                   transition: "all 0.15s ease",
                                 }}
@@ -1435,6 +1460,7 @@ export function AdminPanel() {
 
                               {/* Details Button */}
                               <button
+                                type="button"
                                 onClick={() => setSelectedUserForDetails(u)}
                                 style={{
                                   display: "inline-flex",
@@ -1447,6 +1473,8 @@ export function AdminPanel() {
                                   color: "#334155",
                                   fontSize: 13,
                                   fontWeight: 600,
+                                  whiteSpace: "nowrap",
+                                  flexShrink: 0,
                                   cursor: "pointer",
                                   transition: "all 0.15s ease",
                                 }}
