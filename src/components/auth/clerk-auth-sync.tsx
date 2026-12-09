@@ -6,7 +6,11 @@ import { signInWithCustomToken, signOut } from "firebase/auth";
 import { useAuth } from "@/contexts/auth-context";
 import type { UserRole, User, PrintCenter } from "@/lib/types";
 import { saveUser, saveShop, getAllShops, getAllUsers, isUserAdmin, slugify } from "@/lib/multi-shop";
-import { saveUserToDB, saveShopToDB } from "@/lib/db-service";
+import {
+  saveUserToDB,
+  saveShopToDB,
+  getShopForUserFromDB,
+} from "@/lib/db-service";
 import { auth } from "@/lib/firebase";
 
 import { useClerkConfig } from "./clerk-provider-wrapper";
@@ -156,9 +160,27 @@ function ClerkAuthSyncInternal() {
       saveUser(activeUser);
       setExternalUser(activeUser);
 
-      // Exchange Clerk session for Firebase custom token before syncing protected Firestore docs
+      // Ensure starter or existing shop syncs via /api/shops as well as Firebase auth sync
+      const targetShopToSync = starterShopToSync || existingShop || null;
+
+      // Exchange Clerk session for Firebase custom token and persist user/shop
       (async () => {
         try {
+          if (!existingShop && role === "PRINT_CENTER_OWNER") {
+            const dbExisting = await getShopForUserFromDB(clerkUser.id);
+            if (dbExisting && !cancelled) {
+              saveShop(dbExisting);
+              resolvedCenterId = dbExisting.id;
+              activeUser.printCenterId = dbExisting.id;
+              saveUser(activeUser);
+              setExternalUser(activeUser);
+            } else if (starterShopToSync) {
+              await saveShopToDB(starterShopToSync);
+            }
+          } else if (targetShopToSync) {
+            await saveShopToDB(targetShopToSync);
+          }
+
           if (auth && auth.currentUser?.uid !== clerkUser.id) {
             const res = await fetch("/api/auth/firebase-token", { method: "POST" });
             if (res.ok) {
@@ -169,8 +191,8 @@ function ClerkAuthSyncInternal() {
             }
           }
           if (!cancelled && auth?.currentUser?.uid === clerkUser.id) {
-            if (starterShopToSync) {
-              await saveShopToDB(starterShopToSync);
+            if (targetShopToSync) {
+              await saveShopToDB(targetShopToSync);
             }
             await saveUserToDB(activeUser);
           }

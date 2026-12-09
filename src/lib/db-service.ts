@@ -20,7 +20,7 @@ import {
 import { db, auth } from "./firebase";
 import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus, PaymentStatus, SubscriptionPlan, SubscriptionStatus, PlatformConfig, SubscriptionPayment } from "./types";
 import { DEFAULT_PLATFORM_CONFIG } from "./types";
-import { slugify, SOLE_ADMIN_EMAIL } from "./multi-shop";
+import { slugify, SOLE_ADMIN_EMAIL, matchShopBySlug, saveShop } from "./multi-shop";
 import { calculateTrialExpiry, DEFAULT_SUBSCRIPTION_PLANS } from "./subscription";
 import { generatePickupCode, calculateRetentionDeleteAt } from "./utils";
 
@@ -180,11 +180,34 @@ export async function updateUserRoleInDB(userId: string, newRole: UserRole): Pro
 // ── PRINT CENTER / XEROX SHOPS OPERATIONS ──
 
 export async function saveShopToDB(shop: PrintCenter): Promise<PrintCenter> {
-  if (!hasFirebaseAuth()) return shop;
+  const cleanSlug = slugify(shop.slug || shop.name);
+  const normalizedInput: PrintCenter = {
+    ...shop,
+    slug: cleanSlug,
+  };
+
+  // Persist via server Admin SDK route first so writes succeed even before client Firebase auth completes
+  if (typeof window !== "undefined") {
+    try {
+      const res = await fetch("/api/shops", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(normalizedInput),
+      });
+      if (res.ok) {
+        const payload = await res.json().catch(() => null);
+        if (payload?.shop) {
+          saveShop(payload.shop);
+          return payload.shop as PrintCenter;
+        }
+      }
+    } catch {}
+  }
+
+  if (!hasFirebaseAuth()) return normalizedInput;
   try {
     const shopRef = doc(db, SHOPS_COL, shop.id);
     const now = new Date().toISOString();
-    const cleanSlug = slugify(shop.slug || shop.name);
 
     const config = getCachedPlatformConfig();
     const trialDays = config.growthEngineActive ? (config.trialDurationDays || 7) : 0;
@@ -192,8 +215,7 @@ export async function saveShopToDB(shop: PrintCenter): Promise<PrintCenter> {
     const planId = trialDays === 30 ? "plan_trial_30d" : "plan_trial_7d";
 
     const data: PrintCenter = {
-      ...shop,
-      slug: cleanSlug,
+      ...normalizedInput,
       subscriptionStatus: shop.subscriptionStatus || (trialDays > 0 ? "TRIAL" : "EXPIRED"),
       subscriptionPlanId: shop.subscriptionPlanId || planId,
       subscriptionPlanName: shop.subscriptionPlanName || planName,
@@ -207,7 +229,7 @@ export async function saveShopToDB(shop: PrintCenter): Promise<PrintCenter> {
     return data;
   } catch (error) {
     logFirestoreWarning("Error saving shop to Firestore", error);
-    return shop;
+    return normalizedInput;
   }
 }
 
@@ -226,18 +248,49 @@ export async function getShopFromDB(shopId: string): Promise<PrintCenter | null>
 }
 
 export async function getShopBySlugFromDB(slug: string): Promise<PrintCenter | null> {
+  const clean = slugify(slug);
+  if (!clean) return null;
+
+  // 1. Server API resolution (works with Admin SDK even across devices/CORS/rules)
+  if (typeof window !== "undefined") {
+    try {
+      const res = await fetch(`/api/shops?slug=${encodeURIComponent(slug)}`, {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data?.success && data?.shop) {
+          saveShop(data.shop as PrintCenter);
+          return data.shop as PrintCenter;
+        }
+      }
+    } catch {}
+  }
+
   try {
-    const clean = slugify(slug);
-    // Direct match
+    // 2. Direct Firestore slug query
     const q = query(collection(db, SHOPS_COL), where("slug", "==", clean));
     const snap = await getDocs(q);
     if (!snap.empty) {
-      return { ...(snap.docs[0].data() as PrintCenter), id: snap.docs[0].id };
+      const resolved = { ...(snap.docs[0].data() as PrintCenter), id: snap.docs[0].id };
+      saveShop(resolved);
+      return resolved;
     }
 
-    // Fallback: check by ID
+    // 3. Fallback: check by document ID
     const byId = await getShopFromDB(slug);
-    if (byId) return byId;
+    if (byId) {
+      saveShop(byId);
+      return byId;
+    }
+
+    // 4. Smart match across all DB shops (matches slugified shop name / prefix token)
+    const allShops = await getAllShopsFromDB();
+    const fuzzy = matchShopBySlug(allShops, slug);
+    if (fuzzy) {
+      saveShop(fuzzy);
+      return fuzzy;
+    }
 
     return null;
   } catch (error) {

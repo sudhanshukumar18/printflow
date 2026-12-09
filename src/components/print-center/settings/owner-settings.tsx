@@ -42,6 +42,8 @@ interface OwnerSettingsProps {
 type ClerkUserHandle = ReturnType<typeof useUser>["user"];
 
 interface SavedShopLocalInfo {
+  id?: string;
+  slug?: string;
   name?: string;
   ownerName?: string;
   phone?: string;
@@ -144,6 +146,11 @@ function OwnerSettingsBody({
 
   // Shop Business details
   const [shopName, setShopName] = useState(() => readSavedShopLocalInfo().name || DEMO_PRINT_CENTER.name);
+  const [storeSlug, setStoreSlug] = useState(() => {
+    const info = readSavedShopLocalInfo();
+    return slugify(info.slug || info.name || DEMO_PRINT_CENTER.name) || "quickprint";
+  });
+  const [slugTouched, setSlugTouched] = useState(() => Boolean(readSavedShopLocalInfo().slug));
   const [shopAddress, setShopAddress] = useState(() => readSavedShopLocalInfo().address || DEMO_PRINT_CENTER.address);
   const [shopPhone, setShopPhone] = useState(() => readSavedShopLocalInfo().phone || DEMO_PRINT_CENTER.phone);
   const [upiId, setUpiId] = useState(() => readSavedShopLocalInfo().upiId || "quickprint@okhdfcbank");
@@ -381,12 +388,13 @@ function OwnerSettingsBody({
     }
   };
 
-  const handleSaveShopDetails = (e: React.FormEvent) => {
+  const handleSaveShopDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       const existing = localStorage.getItem("printflow_shop_info");
       const parsed = existing ? JSON.parse(existing) : {};
-      const shopSlug = parsed.slug || slugify(shopName);
+      const shopSlug = slugify(storeSlug) || slugify(shopName) || "quickprint";
+      const shopId = authUser?.printCenterId || parsed.id || "center_001";
       const paymentGateway: PaymentGatewaySettings = {
         provider: gatewayProvider,
         enabled: gatewayProvider !== "NONE",
@@ -394,6 +402,7 @@ function OwnerSettingsBody({
       };
       const updated = {
         ...parsed,
+        id: shopId,
         name: shopName,
         slug: shopSlug,
         address: shopAddress,
@@ -411,7 +420,6 @@ function OwnerSettingsBody({
       localStorage.setItem("printflow_shop_info", JSON.stringify(updated));
 
       // Sync with global multi-shop registry & Firestore
-      const shopId = parsed.id || authUser?.printCenterId || "center_001";
       const shopRecord = {
         id: shopId,
         ownerId: authUser?.id || "owner_admin",
@@ -427,7 +435,7 @@ function OwnerSettingsBody({
         updatedAt: new Date().toISOString(),
       };
       saveShop(shopRecord);
-      saveShopToDB(shopRecord).catch(() => { });
+      await saveShopToDB(shopRecord).catch(() => { });
 
       if (typeof window !== "undefined") {
         setCustomerUrl(`${window.location.origin}/?store=${shopSlug}`);
@@ -1281,7 +1289,13 @@ function OwnerSettingsBody({
                   <input
                     type="text"
                     value={shopName}
-                    onChange={(e) => setShopName(e.target.value)}
+                    onChange={(e) => {
+                      const nextName = e.target.value;
+                      setShopName(nextName);
+                      if (!slugTouched) {
+                        setStoreSlug(slugify(nextName) || "quickprint");
+                      }
+                    }}
                     style={{ width: "100%", padding: "12px 16px", borderRadius: "10px", border: "1px solid #e2e8f0", fontSize: 14 }}
                     required
                   />
@@ -1297,6 +1311,27 @@ function OwnerSettingsBody({
                     style={{ width: "100%", padding: "12px 16px", borderRadius: "10px", border: "1px solid #e2e8f0", fontSize: 14 }}
                     required
                   />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: 20 }}>
+                <label style={{ display: "block", fontSize: 13, fontWeight: 600, color: "#1e293b", marginBottom: 8 }}>
+                  Store Link Slug (<code style={{ fontFamily: "monospace", fontSize: 12 }}>?store={slugify(storeSlug) || slugify(shopName) || "quickprint"}</code>)
+                </label>
+                <input
+                  type="text"
+                  value={storeSlug}
+                  onChange={(e) => {
+                    setSlugTouched(true);
+                    setStoreSlug(e.target.value);
+                  }}
+                  onBlur={() => setStoreSlug((prev) => slugify(prev) || slugify(shopName) || "quickprint")}
+                  placeholder="jitesh"
+                  style={{ width: "100%", padding: "12px 16px", borderRadius: "10px", border: "1px solid #e2e8f0", fontSize: 14, fontFamily: "monospace" }}
+                  required
+                />
+                <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 6 }}>
+                  Customers visiting <strong>{typeof window !== "undefined" ? `${window.location.origin}/?store=${slugify(storeSlug) || slugify(shopName) || "quickprint"}` : `/?store=${slugify(storeSlug) || "quickprint"}`}</strong> will load this shop directly.
                 </div>
               </div>
 
@@ -2307,7 +2342,7 @@ function OwnerSettingsBody({
         <CounterStandeeModal
           customerUrl={customerUrl}
           shopName={shopName}
-          shopSlug={slugify(shopName)}
+          shopSlug={slugify(storeSlug) || slugify(shopName)}
           shopAddress={shopAddress}
           shopPhone={shopPhone}
           upiId={upiId}

@@ -20,6 +20,8 @@ import {
 } from "@/lib/editor-client";
 import { DocumentEditor } from "@/components/editor/document-editor";
 import { CustomerIssuePanel } from "./customer-issue-panel";
+import { getShopById } from "@/lib/multi-shop";
+import { getShopFromDB } from "@/lib/db-service";
 import {
   PAPER_SIZE_LABELS,
   COLOR_MODE_LABELS,
@@ -30,6 +32,7 @@ import type {
   OrderFileVersion,
   OrderIssue,
   OrderStatus,
+  PrintCenter,
 } from "@/lib/types";
 
 interface OrderDetailViewProps {
@@ -115,9 +118,21 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
   }, [fetchKey]);
 
   const targetShopId = order?.printCenterId || order?.shopId || "";
+  const [resolvedShop, setResolvedShop] = useState<PrintCenter | null>(null);
   useEffect(() => {
     if (!targetShopId) return;
     let cancelled = false;
+    const localShop = getShopById(targetShopId);
+    if (localShop) {
+      queueMicrotask(() => {
+        if (!cancelled) setResolvedShop(localShop);
+      });
+    }
+    getShopFromDB(targetShopId)
+      .then((dbShop) => {
+        if (!cancelled && dbShop) setResolvedShop(dbShop);
+      })
+      .catch(() => {});
     loadShopPostAcceptEditSettingClient(targetShopId)
       .then((allowed) => {
         if (!cancelled) setAllowPostAcceptEdits(allowed);
@@ -215,9 +230,12 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
   const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=4&data=${encodeURIComponent(qrData)}`;
 
   // WhatsApp click-to-chat
-  const shopPhone = "919876543210";
+  const shopDisplayName = resolvedShop?.name || "QuickPrint Hub";
+  const shopDisplayAddress = resolvedShop?.address || "Shop 12, University Road, Near Gate 3";
+  const cleanedShopDigits = (resolvedShop?.phone || "").replace(/\D/g, "");
+  const shopPhone = cleanedShopDigits ? (cleanedShopDigits.length === 10 ? `91${cleanedShopDigits}` : cleanedShopDigits) : "919876543210";
   const whatsappUrl = `https://wa.me/${shopPhone}?text=${encodeURIComponent(
-    `Hi QuickPrint Hub, I am checking on my PrintFlow order #${order.orderNumber}.`
+    `Hi ${shopDisplayName}, I am checking on my PrintFlow order #${order.orderNumber}.`
   )}`;
 
   const totalFiles = order.files?.length || items.length || 1;
@@ -366,7 +384,7 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
           </div>
 
           <div style={{ fontSize: 12, color: "#065f46", fontWeight: 600 }}>
-            QuickPrint Hub • Shop 12, University Road
+            {shopDisplayName} • {shopDisplayAddress}
           </div>
         </div>
       )}
@@ -491,10 +509,10 @@ export function OrderDetailView({ orderId, onBack }: OrderDetailViewProps) {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
           <div>
             <h4 style={{ fontSize: 15, fontWeight: 700, margin: "0 0 2px" }}>
-              QuickPrint Hub
+              {shopDisplayName}
             </h4>
             <p style={{ fontSize: 13, color: "var(--pf-text-secondary)", margin: 0 }}>
-              Shop 12, University Road, Near Gate 3
+              {shopDisplayAddress}
             </p>
           </div>
 

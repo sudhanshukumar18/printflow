@@ -92,12 +92,40 @@ export function getShopById(id: string): PrintCenter | undefined {
   return shops.find((s) => s.id === id);
 }
 
-export function getShopBySlug(slug: string): PrintCenter | undefined {
+export function matchShopBySlug(shops: PrintCenter[], slug: string): PrintCenter | undefined {
   const clean = slugify(slug);
-  const shops = getAllShops();
-  return shops.find(
-    (s) => slugify(s.slug || s.name) === clean || s.id === slug
+  if (!clean) return undefined;
+
+  // 1. Exact slug or document ID match
+  const exactSlug = shops.find(
+    (s) => slugify(s.slug || "") === clean || s.id === slug
   );
+  if (exactSlug) return exactSlug;
+
+  // 2. Exact slugified shop name match (e.g. name: "Jitesh" -> "jitesh")
+  const exactName = shops.find((s) => slugify(s.name || "") === clean);
+  if (exactName) return exactName;
+
+  // 3. Prefix / first-word token match (e.g. "jitesh" -> "jitesh-xerox-center" or "Jitesh's Print Center")
+  const prefixMatches = shops.filter((s) => {
+    const sSlug = slugify(s.slug || "");
+    const sName = slugify(s.name || "");
+    return (
+      sSlug.startsWith(`${clean}-`) ||
+      sName.startsWith(`${clean}-`) ||
+      sName.split("-")[0] === clean
+    );
+  });
+  if (prefixMatches.length >= 1) {
+    return prefixMatches[0];
+  }
+
+  return undefined;
+}
+
+export function getShopBySlug(slug: string): PrintCenter | undefined {
+  const shops = getAllShops();
+  return matchShopBySlug(shops, slug);
 }
 
 export function getShopForUser(user: User | null): PrintCenter | undefined {

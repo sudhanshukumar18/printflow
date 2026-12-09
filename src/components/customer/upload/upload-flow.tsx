@@ -8,7 +8,7 @@ import {
 import { useOrderStore } from "@/contexts/order-store-context";
 import { formatFileSize } from "@/lib/utils";
 import { SUPPORTED_FILE_TYPES, SUPPORTED_EXTENSIONS, MAX_FILE_SIZE } from "@/lib/types";
-import type { UploadFile } from "@/lib/types";
+import type { UploadFile, PrintCenter } from "@/lib/types";
 import { PrintConfigScreen } from "../configuration/print-config-screen";
 import { DocumentPreviewModal } from "./document-preview-modal";
 import {
@@ -21,13 +21,14 @@ import {
 } from "@/lib/editor-storage";
 
 interface UploadFlowProps {
+  shop?: PrintCenter | null;
   onBack: () => void;
   onNavigateToOrders?: () => void;
 }
 
 type FlowStep = "upload" | "configure" | "checkout";
 
-export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
+export function UploadFlow({ shop, onBack, onNavigateToOrders }: UploadFlowProps) {
   const [step, setStep] = useState<FlowStep>("upload");
   const [isDragging, setIsDragging] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -213,6 +214,7 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
   if (step === "configure") {
     return (
       <PrintConfigScreen
+        shop={shop}
         onBack={() => setStep("upload")}
         onCheckout={() => setStep("checkout")}
         onNavigateToOrders={onNavigateToOrders}
@@ -224,6 +226,7 @@ export function UploadFlow({ onBack, onNavigateToOrders }: UploadFlowProps) {
     return (
       <div style={{ paddingTop: 8 }}>
         <PrintConfigScreen
+          shop={shop}
           onBack={() => setStep("configure")}
           onCheckout={() => {}}
           onNavigateToOrders={onNavigateToOrders}

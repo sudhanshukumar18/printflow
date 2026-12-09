@@ -27,8 +27,10 @@ import {
   PackageCheck,
 } from "lucide-react";
 import { DEMO_PRINT_CENTER } from "@/lib/mock-data";
-import { slugify } from "@/lib/multi-shop";
+import { slugify, saveShop } from "@/lib/multi-shop";
+import { saveShopToDB } from "@/lib/db-service";
 import { generateQrDataUrl, generateQrSvg } from "@/lib/qr-service";
+import { useAuth } from "@/contexts/auth-context";
 
 type StandeeTheme = "sapphire" | "indigo" | "onyx" | "emerald";
 type StandeeSize = "A4" | "A5";
@@ -127,11 +129,13 @@ const TAGLINE_PRESETS = [
 const emptySubscribe = () => () => { };
 
 function readSavedShopInfo(): {
+  id?: string;
   name?: string;
   slug?: string;
   address?: string;
   phone?: string;
   upiId?: string;
+  createdAt?: string;
 } {
   if (typeof window === "undefined") return {};
   try {
@@ -151,6 +155,8 @@ export function CounterStandeeModal({
   upiId: initialUpiId,
   onClose,
 }: CounterStandeeModalProps) {
+  const { user: authUser } = useAuth();
+  const [savedShopFeedback, setSavedShopFeedback] = useState(false);
   const isClient = useSyncExternalStore(
     emptySubscribe,
     () => true,
@@ -303,7 +309,43 @@ export function CounterStandeeModal({
     window.print();
   };
 
+  const persistStandeeShopDetails = async () => {
+    try {
+      const saved = readSavedShopInfo();
+      const cleanSlug = slugify(slug || name) || "quickprint";
+      const shopId = authUser?.printCenterId || saved.id || "center_001";
+      const updatedInfo = {
+        ...saved,
+        id: shopId,
+        name: name.trim() || DEMO_PRINT_CENTER.name,
+        slug: cleanSlug,
+        address: address.trim() || DEMO_PRINT_CENTER.address,
+        phone: phone.trim() || DEMO_PRINT_CENTER.phone,
+        upiId: upi.trim() || "quickprint@okhdfcbank",
+        updatedAt: new Date().toISOString(),
+      };
+      localStorage.setItem("printflow_shop_info", JSON.stringify(updatedInfo));
+      const shopRecord = {
+        id: shopId,
+        ownerId: authUser?.id || "owner_admin",
+        name: updatedInfo.name,
+        slug: cleanSlug,
+        address: updatedInfo.address,
+        phone: updatedInfo.phone,
+        upiId: updatedInfo.upiId,
+        status: "ACTIVE" as const,
+        createdAt: saved.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      saveShop(shopRecord);
+      await saveShopToDB(shopRecord).catch(() => {});
+      setSavedShopFeedback(true);
+      setTimeout(() => setSavedShopFeedback(false), 2000);
+    } catch {}
+  };
+
   const handleCopyLink = () => {
+    void persistStandeeShopDetails();
     navigator.clipboard.writeText(customerUrl);
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2000);
@@ -1041,6 +1083,24 @@ export function CounterStandeeModal({
                       className="pf-standee-input"
                     />
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={persistStandeeShopDetails}
+                    style={{
+                      marginTop: 4,
+                      padding: "8px 12px",
+                      borderRadius: 9,
+                      border: "none",
+                      background: savedShopFeedback ? "#059669" : currentTheme.primary,
+                      color: "#ffffff",
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {savedShopFeedback ? "Saved Store Link!" : "Save Store Link & Info"}
+                  </button>
                 </div>
               )}
             </div>

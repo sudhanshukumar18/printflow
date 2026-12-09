@@ -9,7 +9,7 @@ import { CustomerOrders } from "./orders/customer-orders";
 import { UploadFlow } from "./upload/upload-flow";
 import { CustomerProfile } from "./profile/customer-profile";
 import { NotificationsPanel } from "../notifications/notifications-panel";
-import { getShopBySlug, getAllShops } from "@/lib/multi-shop";
+import { getShopBySlug, getAllShops, matchShopBySlug, saveShop, slugify } from "@/lib/multi-shop";
 import { getShopBySlugFromDB, getAllShopsFromDB, purgeLegacyDemoData } from "@/lib/db-service";
 import type { PrintCenter } from "@/lib/types";
 
@@ -23,40 +23,108 @@ export function CustomerApp() {
   const { getUnreadCount } = useOrderStore();
 
   const [currentShop, setCurrentShop] = useState<PrintCenter | null>(null);
+  const [requestedStoreSlug, setRequestedStoreSlug] = useState<string | null>(null);
+  const [isResolvingShop, setIsResolvingShop] = useState(true);
+  const [storeNotFoundSlug, setStoreNotFoundSlug] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    let cancelled = false;
+
+    const applyResolvedShop = (shop: PrintCenter) => {
+      if (cancelled) return;
+      setCurrentShop(shop);
+      setStoreNotFoundSlug(null);
+      setIsResolvingShop(false);
+      saveShop(shop);
+      try {
+        localStorage.setItem("printflow_target_center_id", shop.id);
+      } catch {}
+      window.dispatchEvent(new CustomEvent("printflow:target-shop-updated", { detail: shop }));
+    };
 
     const resolveShop = async () => {
       purgeLegacyDemoData();
       const params = new URLSearchParams(window.location.search);
-      const storeSlug = params.get("store") || params.get("shop");
+      const storeSlug = (params.get("store") || params.get("shop") || "").trim();
+      setRequestedStoreSlug(storeSlug || null);
 
       if (storeSlug) {
         try {
           const dbShop = await getShopBySlugFromDB(storeSlug);
           if (dbShop) {
-            setCurrentShop(dbShop);
-            localStorage.setItem("printflow_target_center_id", dbShop.id);
+            applyResolvedShop(dbShop);
             return;
           }
         } catch {}
 
         const found = getShopBySlug(storeSlug);
         if (found) {
-          setCurrentShop(found);
-          localStorage.setItem("printflow_target_center_id", found.id);
+          applyResolvedShop(found);
           return;
         }
+
+        // Check active shop info saved locally on this device
+        try {
+          const rawInfo = localStorage.getItem("printflow_shop_info");
+          if (rawInfo) {
+            const parsed = JSON.parse(rawInfo) as {
+              id?: string;
+              name?: string;
+              slug?: string;
+              address?: string;
+              phone?: string;
+              upiId?: string;
+            };
+            const cleanTarget = slugify(storeSlug);
+            const infoSlug = slugify(parsed.slug || parsed.name || "");
+            const infoNameSlug = slugify(parsed.name || "");
+            if (
+              infoSlug === cleanTarget ||
+              infoNameSlug === cleanTarget ||
+              infoNameSlug.startsWith(`${cleanTarget}-`) ||
+              infoNameSlug.split("-")[0] === cleanTarget
+            ) {
+              applyResolvedShop({
+                id: parsed.id || `center_${cleanTarget}`,
+                ownerId: "local_owner",
+                name: parsed.name || storeSlug,
+                slug: infoSlug || cleanTarget,
+                address: parsed.address || "Shop Counter",
+                phone: parsed.phone || "+91 98765 00000",
+                upiId: parsed.upiId || `${cleanTarget}@upi`,
+                status: "ACTIVE",
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              });
+              return;
+            }
+          }
+        } catch {}
+
+        // Also check full DB list using prefix/token matching
+        try {
+          const allDb = await getAllShopsFromDB();
+          const matchedFromDb = matchShopBySlug(allDb, storeSlug);
+          if (matchedFromDb) {
+            applyResolvedShop(matchedFromDb);
+            return;
+          }
+        } catch {}
+
+        if (!cancelled) {
+          setStoreNotFoundSlug(storeSlug);
+          setIsResolvingShop(false);
+        }
+        return;
       }
 
-      // Fallback to first real shop from database or local
+      // No explicit ?store= parameter: fallback to first real shop from database or local
       try {
         const allDb = await getAllShopsFromDB();
         const primary = allDb.find((s) => s.id === "center_001") || allDb[0];
         if (primary) {
-          setCurrentShop(primary);
-          localStorage.setItem("printflow_target_center_id", primary.id);
+          applyResolvedShop(primary);
           return;
         }
       } catch {}
@@ -64,12 +132,16 @@ export function CustomerApp() {
       const all = getAllShops();
       const defaultShop = all.find((s) => s.id === "center_001") || all[0];
       if (defaultShop) {
-        setCurrentShop(defaultShop);
-        localStorage.setItem("printflow_target_center_id", defaultShop.id);
+        applyResolvedShop(defaultShop);
+      } else if (!cancelled) {
+        setIsResolvingShop(false);
       }
     };
 
     resolveShop();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const unreadCount = user ? getUnreadCount(user.id, user.role) : 0;
@@ -99,6 +171,7 @@ export function CustomerApp() {
       case "upload":
         return (
           <UploadFlow
+            shop={currentShop}
             onBack={() => setActiveTab("home")}
             onNavigateToOrders={() => {
               setSelectedOrderId(null);
@@ -142,7 +215,13 @@ export function CustomerApp() {
             }}
           >
             <Store size={13} />
-            {currentShop ? currentShop.name : "QuickPrint Hub"}
+            {currentShop
+              ? currentShop.name
+              : isResolvingShop
+                ? "Loading store..."
+                : requestedStoreSlug
+                  ? `Store: ${requestedStoreSlug}`
+                  : "QuickPrint Hub"}
           </span>
         </div>
 
@@ -155,6 +234,57 @@ export function CustomerApp() {
           {unreadCount > 0 && <div className="pf-notif-dot" />}
         </button>
       </div>
+
+      {/* Explicit Store Not Found Banner */}
+      {storeNotFoundSlug && !currentShop && (
+        <div
+          style={{
+            padding: "12px 16px",
+            background: "#fffbeb",
+            borderBottom: "1px solid #fde68a",
+            color: "#92400e",
+            fontSize: 13,
+            fontWeight: 600,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 10,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <AlertCircle size={16} color="#d97706" />
+            <span>
+              Store &ldquo;{storeNotFoundSlug}&rdquo; could not be found. Ask the shop owner to save their Store Slug in{" "}
+              <strong>Settings → Print Center</strong>.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const all = getAllShops();
+              const fallback = all.find((s) => s.id === "center_001") || all[0];
+              if (fallback) {
+                setCurrentShop(fallback);
+                setStoreNotFoundSlug(null);
+                localStorage.setItem("printflow_target_center_id", fallback.id);
+              }
+            }}
+            style={{
+              padding: "5px 12px",
+              borderRadius: 8,
+              border: "1px solid #fcd34d",
+              background: "#ffffff",
+              color: "#92400e",
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            Open Default Store
+          </button>
+        </div>
+      )}
 
       {/* Suspended Shop Banner */}
       {isSuspended && (

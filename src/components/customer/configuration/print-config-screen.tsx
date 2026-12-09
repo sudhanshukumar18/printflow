@@ -23,7 +23,7 @@ import { getShopFromDB } from "@/lib/db-service";
 import { uploadDocumentToStorage } from "@/lib/storage-service";
 import { getShopById } from "@/lib/multi-shop";
 import { UpiCheckoutModal } from "../checkout/upi-checkout-modal";
-import type { PaperSize, ColorMode, Sides, Orientation, ServiceType, OrderItemService, PrintPreset, PaymentGatewayProvider, PaymentGatewaySettings, OrderFile } from "@/lib/types";
+import type { PaperSize, ColorMode, Sides, Orientation, ServiceType, OrderItemService, PrintPreset, PaymentGatewayProvider, PaymentGatewaySettings, OrderFile, PrintCenter } from "@/lib/types";
 import {
   PAPER_SIZE_LABELS,
   COLOR_MODE_LABELS,
@@ -32,6 +32,7 @@ import {
 } from "@/lib/types";
 
 interface PrintConfigScreenProps {
+  shop?: PrintCenter | null;
   onBack: () => void;
   onCheckout: () => void;
   onNavigateToOrders?: () => void;
@@ -45,7 +46,7 @@ const PRESET_ICONS: Record<string, React.ReactNode> = {
   User: <User size={20} />,
 };
 
-export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCheckout }: PrintConfigScreenProps) {
+export function PrintConfigScreen({ shop: shopProp, onBack, onCheckout, onNavigateToOrders, isCheckout }: PrintConfigScreenProps) {
   const { user } = useAuth();
   const {
     printConfig,
@@ -129,16 +130,47 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
     upiId: string;
     address?: string;
     paymentGateway?: PaymentGatewaySettings;
-  }>({
-    id: "center_001",
-    name: "QuickPrint Hub",
-    upiId: "quickprint@okhdfcbank",
-    address: "Shop 12, University Road, Near Gate 3",
-  });
+  }>(() =>
+    shopProp
+      ? {
+          id: shopProp.id,
+          name: shopProp.name,
+          upiId: shopProp.upiId || `${shopProp.slug || "printflow"}@upi`,
+          address: shopProp.address || "Shop Counter",
+          paymentGateway: shopProp.paymentGateway,
+        }
+      : {
+          id: "center_001",
+          name: "QuickPrint Hub",
+          upiId: "quickprint@okhdfcbank",
+          address: "Shop 12, University Road, Near Gate 3",
+        }
+  );
+
+  React.useEffect(() => {
+    if (!shopProp) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setTargetShop((prev) => ({
+        id: shopProp.id,
+        name: shopProp.name,
+        upiId: shopProp.upiId || prev.upiId || `${shopProp.slug || "printflow"}@upi`,
+        address: shopProp.address || prev.address || "Shop Counter",
+        paymentGateway: shopProp.paymentGateway || prev.paymentGateway,
+      }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [shopProp]);
 
   // Load saved customer contact and target shop
   React.useEffect(() => {
-    if (typeof window !== "undefined") {
+    if (typeof window === "undefined") return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
       const saved = localStorage.getItem("printflow_customer_contact");
       if (saved) {
         try {
@@ -152,26 +184,42 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
         setCustomerName(user.fullName);
         if (user.phone) setCustomerPhone(user.phone);
       }
+    });
 
+    const handleTargetShopUpdated = (e: Event) => {
+      const updatedShop = (e as CustomEvent<PrintCenter>).detail;
+      if (!updatedShop?.id) return;
+      setTargetShop({
+        id: updatedShop.id,
+        name: updatedShop.name,
+        upiId: updatedShop.upiId || `${updatedShop.slug || "printflow"}@upi`,
+        address: updatedShop.address || "Shop Counter",
+        paymentGateway: updatedShop.paymentGateway,
+      });
+    };
+    window.addEventListener("printflow:target-shop-updated", handleTargetShopUpdated);
+
+    if (!shopProp) {
       const centerId = localStorage.getItem("printflow_target_center_id") || "center_001";
       let localGatewayFallback: PaymentGatewaySettings | undefined;
       try {
         const savedInfo = localStorage.getItem("printflow_shop_info");
         if (savedInfo) {
           const parsedInfo = JSON.parse(savedInfo);
-          if (parsedInfo?.paymentGateway) {
+          if (parsedInfo?.paymentGateway && (!parsedInfo.id || parsedInfo.id === centerId)) {
             localGatewayFallback = parsedInfo.paymentGateway;
           }
         }
       } catch {}
 
       getShopFromDB(centerId).then((shop) => {
+        if (cancelled) return;
         if (shop) {
           setTargetShop({
             id: shop.id,
             name: shop.name,
-            upiId: shop.upiId || "quickprint@okhdfcbank",
-            address: shop.address || "Shop 12, University Road, Near Gate 3",
+            upiId: shop.upiId || `${shop.slug || "printflow"}@upi`,
+            address: shop.address || "Shop Counter",
             paymentGateway: shop.paymentGateway || localGatewayFallback,
           });
         } else {
@@ -180,8 +228,8 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
             setTargetShop({
               id: local.id,
               name: local.name,
-              upiId: local.upiId || "quickprint@okhdfcbank",
-              address: local.address || "Shop 12, University Road, Near Gate 3",
+              upiId: local.upiId || `${local.slug || "printflow"}@upi`,
+              address: local.address || "Shop Counter",
               paymentGateway: local.paymentGateway || localGatewayFallback,
             });
           } else if (localGatewayFallback) {
@@ -190,7 +238,12 @@ export function PrintConfigScreen({ onBack, onCheckout, onNavigateToOrders, isCh
         }
       });
     }
-  }, [user]);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("printflow:target-shop-updated", handleTargetShopUpdated);
+    };
+  }, [user, shopProp]);
 
   const totalPages = Math.max(1, uploadFiles.reduce((sum, f) => sum + (f.pageCount || 1), 0));
   const effectivePages = Math.max(
