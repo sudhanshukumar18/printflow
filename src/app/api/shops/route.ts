@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { collection, getDocs } from "firebase/firestore";
+import { db as clientDb } from "@/lib/firebase";
 import { getAdminDb } from "@/lib/server/firebase-admin";
 import { getServerAuthContext, verifyShopOwnership } from "@/lib/server/auth";
 import { DEFAULT_SHOPS, matchShopBySlug, slugify } from "@/lib/multi-shop";
@@ -39,6 +41,12 @@ export async function GET(req: NextRequest) {
     if (adminDb) {
       const snap = await adminDb.collection("shops").get();
       shops = snap.docs.map((d) => ({ ...(d.data() as PrintCenter), id: d.id }));
+    } else {
+      // Fallback to public Firestore read when Firebase Admin credentials aren't configured
+      try {
+        const snap = await getDocs(collection(clientDb, "shops"));
+        shops = snap.docs.map((d) => ({ ...(d.data() as PrintCenter), id: d.id }));
+      } catch {}
     }
 
     if (shops.length === 0) {

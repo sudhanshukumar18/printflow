@@ -76,28 +76,24 @@ export function CustomerApp() {
               phone?: string;
               upiId?: string;
             };
-            const cleanTarget = slugify(storeSlug);
-            const infoSlug = slugify(parsed.slug || parsed.name || "");
-            const infoNameSlug = slugify(parsed.name || "");
-            if (
-              infoSlug === cleanTarget ||
-              infoNameSlug === cleanTarget ||
-              infoNameSlug.startsWith(`${cleanTarget}-`) ||
-              infoNameSlug.split("-")[0] === cleanTarget
-            ) {
-              applyResolvedShop({
-                id: parsed.id || `center_${cleanTarget}`,
+            if (parsed.name || parsed.slug) {
+              const localCandidate: PrintCenter = {
+                id: parsed.id || `center_${slugify(parsed.slug || parsed.name || storeSlug)}`,
                 ownerId: "local_owner",
                 name: parsed.name || storeSlug,
-                slug: infoSlug || cleanTarget,
+                slug: slugify(parsed.slug || parsed.name || storeSlug),
                 address: parsed.address || "Shop Counter",
                 phone: parsed.phone || "+91 98765 00000",
-                upiId: parsed.upiId || `${cleanTarget}@upi`,
+                upiId: parsed.upiId || `${slugify(storeSlug)}@upi`,
                 status: "ACTIVE",
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString(),
-              });
-              return;
+              };
+              const matchedLocalInfo = matchShopBySlug([localCandidate], storeSlug);
+              if (matchedLocalInfo) {
+                applyResolvedShop(matchedLocalInfo);
+                return;
+              }
             }
           }
         } catch {}

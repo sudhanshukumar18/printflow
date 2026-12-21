@@ -7,7 +7,7 @@ import {
   Copy, Share2, QrCode, ExternalLink, Printer, KeyRound,
   Download, Trash2, Smartphone, Volume2, Clock, MapPin, Phone,
   HardDrive, ShieldCheck, RefreshCw, FileText, Eye, EyeOff, AlertCircle, Zap,
-  Calendar, Crown, Sparkles, Lock
+  Calendar, Crown, Sparkles, Lock, Users
 } from "lucide-react";
 import { useUser } from "@clerk/nextjs";
 import { useClerkConfig } from "@/components/auth/clerk-provider-wrapper";
@@ -20,14 +20,16 @@ import { DEMO_PRINT_CENTER } from "@/lib/mock-data";
 import { CounterStandeeModal } from "./counter-standee-modal";
 import { THEMES, ThemeId, applyTheme, getSavedThemeId } from "@/lib/theme";
 import { saveShop, slugify, isUserAdmin, SOLE_ADMIN_EMAIL } from "@/lib/multi-shop";
-import { saveShopToDB } from "@/lib/db-service";
+import { saveShopToDB, saveShopToDBWithStatus } from "@/lib/db-service";
 import type { PaymentGatewayProvider, PaymentGatewaySettings } from "@/lib/types";
 import { CloudStorageManager } from "../../admin/cloud-storage-manager";
+import { StaffMembersPanel } from "./staff-members-panel";
 
 type SettingsTab =
   | "profile"
   | "security"
   | "shop"
+  | "staff"
   | "ordering"
   | "messaging"
   | "appearance"
@@ -228,13 +230,13 @@ function OwnerSettingsBody({
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled || typeof window === "undefined") return;
-      const slug = slugify(shopName) || "quickprint";
+      const slug = slugify(storeSlug) || slugify(shopName) || "quickprint";
       setCustomerUrl(`${window.location.origin}/?store=${slug}`);
     });
     return () => {
       cancelled = true;
     };
-  }, [shopName]);
+  }, [storeSlug, shopName]);
 
   useEffect(() => {
     let cancelled = false;
@@ -435,13 +437,20 @@ function OwnerSettingsBody({
         updatedAt: new Date().toISOString(),
       };
       saveShop(shopRecord);
-      await saveShopToDB(shopRecord).catch(() => { });
+      const saveResult = await saveShopToDBWithStatus(shopRecord).catch(() => ({
+        shop: shopRecord,
+        cloudPersisted: false,
+      }));
 
       if (typeof window !== "undefined") {
         setCustomerUrl(`${window.location.origin}/?store=${shopSlug}`);
       }
 
-      showToast("Store settings saved successfully!");
+      showToast(
+        saveResult.cloudPersisted
+          ? "Store details saved & synced to cloud!"
+          : "Saved locally in browser (sign in via Clerk & configure Firebase Admin on Vercel to share links across devices)."
+      );
     } catch {
       showToast("Store settings saved locally.");
     }
@@ -532,6 +541,7 @@ function OwnerSettingsBody({
     { id: "profile" as const, label: "Profile", icon: User },
     { id: "security" as const, label: "Security", icon: Shield },
     { id: "shop" as const, label: "Print Center", icon: Store },
+    { id: "staff" as const, label: "Staff & Roles", icon: Users },
     { id: "ordering" as const, label: "Online Ordering", icon: Globe },
     { id: "messaging" as const, label: "Messaging", icon: MessageSquare },
     { id: "appearance" as const, label: "Appearance", icon: Palette },
@@ -1665,12 +1675,13 @@ function OwnerSettingsBody({
                       const parsed = existing ? JSON.parse(existing) : {};
                       const updated = { ...parsed, allowCustomerPostAcceptEdits: nextVal };
                       localStorage.setItem("printflow_shop_info", JSON.stringify(updated));
-                      const shopId = parsed.id || authUser?.printCenterId || "center_001";
+                      const shopId = authUser?.printCenterId || parsed.id || "center_001";
+                      const effectiveSlug = slugify(storeSlug) || parsed.slug || slugify(shopName) || "quickprint";
                       saveShop({
                         id: shopId,
                         ownerId: authUser?.id || "owner_admin",
                         name: shopName,
-                        slug: parsed.slug || slugify(shopName),
+                        slug: effectiveSlug,
                         address: shopAddress,
                         phone: shopPhone,
                         upiId,
@@ -1683,7 +1694,7 @@ function OwnerSettingsBody({
                         id: shopId,
                         ownerId: authUser?.id || "owner_admin",
                         name: shopName,
-                        slug: parsed.slug || slugify(shopName),
+                        slug: effectiveSlug,
                         address: shopAddress,
                         phone: shopPhone,
                         upiId,
@@ -2287,6 +2298,14 @@ function OwnerSettingsBody({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* TAB: STAFF & ROLE PERMISSIONS */}
+          {activeTab === "staff" && (
+            <StaffMembersPanel
+              shopId={authUser?.printCenterId || readSavedShopLocalInfo().id || "center_001"}
+              showToast={showToast}
+            />
           )}
 
           {/* TAB 7: DATA & STORAGE MANAGEMENT (Restricted: Platform Admin Only) */}

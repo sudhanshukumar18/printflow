@@ -7,8 +7,13 @@ import type { PrintOrder } from "@/lib/types";
 // POST /api/orders — Customer creates order (trusted pricing + tracking token generated)
 export async function POST(req: Request) {
   try {
+    const authCtx = await getServerAuthContext();
     const body = await req.json();
-    const result = await createOrderOnServer(body);
+    const result = await createOrderOnServer({
+      ...body,
+      // Bind authenticated customerId strictly from server Clerk session when signed in
+      customerId: authCtx?.userId || body.customerId,
+    });
 
     return NextResponse.json(
       {
@@ -18,10 +23,10 @@ export async function POST(req: Request) {
       },
       { status: 201 }
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[API POST /api/orders error]:", err);
     return NextResponse.json(
-      { error: err?.message || "Failed to create order" },
+      { error: err instanceof Error ? err.message : "Failed to create order" },
       { status: 400 }
     );
   }
@@ -65,10 +70,10 @@ export async function GET(req: Request) {
     orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
     return NextResponse.json({ success: true, orders });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[API GET /api/orders error]:", err);
     return NextResponse.json(
-      { error: err?.message || "Failed to fetch orders" },
+      { error: err instanceof Error ? err.message : "Failed to fetch orders" },
       { status: 500 }
     );
   }

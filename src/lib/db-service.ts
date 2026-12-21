@@ -16,6 +16,7 @@ import {
   updateDoc,
   onSnapshot,
   orderBy,
+  limit,
 } from "firebase/firestore";
 import { db, auth } from "./firebase";
 import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus, PaymentStatus, SubscriptionPlan, SubscriptionStatus, PlatformConfig, SubscriptionPayment } from "./types";
@@ -179,12 +180,19 @@ export async function updateUserRoleInDB(userId: string, newRole: UserRole): Pro
 
 // ── PRINT CENTER / XEROX SHOPS OPERATIONS ──
 
-export async function saveShopToDB(shop: PrintCenter): Promise<PrintCenter> {
+export interface SaveShopResult {
+  shop: PrintCenter;
+  cloudPersisted: boolean;
+  reason?: string;
+}
+
+export async function saveShopToDBWithStatus(shop: PrintCenter): Promise<SaveShopResult> {
   const cleanSlug = slugify(shop.slug || shop.name);
   const normalizedInput: PrintCenter = {
     ...shop,
     slug: cleanSlug,
   };
+  let failureReason: string | undefined;
 
   // Persist via server Admin SDK route first so writes succeed even before client Firebase auth completes
   if (typeof window !== "undefined") {
@@ -198,13 +206,24 @@ export async function saveShopToDB(shop: PrintCenter): Promise<PrintCenter> {
         const payload = await res.json().catch(() => null);
         if (payload?.shop) {
           saveShop(payload.shop);
-          return payload.shop as PrintCenter;
+          return { shop: payload.shop as PrintCenter, cloudPersisted: true };
         }
+      } else {
+        const payload = await res.json().catch(() => null);
+        failureReason = payload?.error || `HTTP ${res.status}`;
       }
-    } catch {}
+    } catch (err) {
+      failureReason = err instanceof Error ? err.message : "Network error";
+    }
   }
 
-  if (!hasFirebaseAuth()) return normalizedInput;
+  if (!hasFirebaseAuth()) {
+    return {
+      shop: normalizedInput,
+      cloudPersisted: false,
+      reason: failureReason || "Cloud authentication is not active in this browser",
+    };
+  }
   try {
     const shopRef = doc(db, SHOPS_COL, shop.id);
     const now = new Date().toISOString();
@@ -226,11 +245,20 @@ export async function saveShopToDB(shop: PrintCenter): Promise<PrintCenter> {
     };
 
     await setDoc(shopRef, data, { merge: true });
-    return data;
+    return { shop: data, cloudPersisted: true };
   } catch (error) {
     logFirestoreWarning("Error saving shop to Firestore", error);
-    return normalizedInput;
+    return {
+      shop: normalizedInput,
+      cloudPersisted: false,
+      reason: failureReason || (error instanceof Error ? error.message : "Firestore write failed"),
+    };
   }
+}
+
+export async function saveShopToDB(shop: PrintCenter): Promise<PrintCenter> {
+  const result = await saveShopToDBWithStatus(shop);
+  return result.shop;
 }
 
 export async function getShopFromDB(shopId: string): Promise<PrintCenter | null> {
@@ -405,7 +433,8 @@ export async function saveOrderToDB(
 export async function getAllOrdersFromDB(): Promise<PrintOrder[]> {
   if (!hasFirebaseAuth()) return [];
   try {
-    const snap = await getDocs(collection(db, ORDERS_COL));
+    const q = query(collection(db, ORDERS_COL), orderBy("createdAt", "desc"), limit(100));
+    const snap = await getDocs(q);
     const orders: PrintOrder[] = [];
     snap.forEach((d) => {
       orders.push(d.data() as PrintOrder);
@@ -420,7 +449,7 @@ export async function getAllOrdersFromDB(): Promise<PrintOrder[]> {
 export async function getOrdersForShopFromDB(shopId: string): Promise<PrintOrder[]> {
   if (!hasFirebaseAuth()) return [];
   try {
-    const q = query(collection(db, ORDERS_COL), where("printCenterId", "==", shopId));
+    const q = query(collection(db, ORDERS_COL), where("printCenterId", "==", shopId), limit(100));
     const snap = await getDocs(q);
     const orders: PrintOrder[] = [];
     snap.forEach((d) => {
@@ -577,9 +606,9 @@ export async function getOrderByIdOrNumber(orderRef: string): Promise<PrintOrder
 export function subscribeToAllOrders(callback: (orders: PrintOrder[]) => void): () => void {
   if (!hasFirebaseAuth()) return () => {};
   try {
-    const ordersCol = collection(db, ORDERS_COL);
+    const ordersQuery = query(collection(db, ORDERS_COL), orderBy("createdAt", "desc"), limit(100));
     const unsubscribe = onSnapshot(
-      ordersCol,
+      ordersQuery,
       (snapshot) => {
         const orders: PrintOrder[] = [];
         snapshot.forEach((d) => {
@@ -605,7 +634,7 @@ export function subscribeToShopOrders(
 ): () => void {
   if (!hasFirebaseAuth()) return () => {};
   try {
-    const q = query(collection(db, ORDERS_COL), where("printCenterId", "==", shopId));
+    const q = query(collection(db, ORDERS_COL), where("printCenterId", "==", shopId), limit(100));
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {

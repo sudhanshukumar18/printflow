@@ -9,6 +9,7 @@ import {
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { formatCurrency, formatRelativeTime } from "@/lib/utils";
+import { getShopForUser, slugify } from "@/lib/multi-shop";
 import type { PrintOrder } from "@/lib/types";
 import { ORDER_STATUS_LABELS, ORDER_STATUS_TRANSITIONS } from "@/lib/types";
 import { OrderInspectModal } from "../queue/order-inspect-modal";
@@ -145,17 +146,44 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
     .reduce((sum, o) => sum + (o.totalAmount || 0), 0);
   const ordersTodayCount = todayOrders.length;
 
-  const [shopSlug] = useState(() => {
-    if (typeof window === "undefined") return "quickprint";
+  const resolveOwnerShopMeta = React.useCallback(() => {
+    const userShop = getShopForUser(user);
+    if (typeof window === "undefined") {
+      return {
+        slug: slugify(userShop?.slug || userShop?.name || "quickprint") || "quickprint",
+        name: userShop?.name || "QuickPrint Hub",
+      };
+    }
     try {
       const savedShop = localStorage.getItem("printflow_shop_info");
       if (savedShop) {
-        const parsed = JSON.parse(savedShop);
-        if (parsed.slug) return String(parsed.slug);
+        const parsed = JSON.parse(savedShop) as { slug?: string; name?: string };
+        const name = (parsed.name && parsed.name.trim()) || userShop?.name || "QuickPrint Hub";
+        const slug = slugify(parsed.slug || parsed.name || userShop?.slug || userShop?.name || "quickprint") || "quickprint";
+        return { slug, name };
       }
     } catch {}
-    return "quickprint";
-  });
+    return {
+      slug: slugify(userShop?.slug || userShop?.name || "quickprint") || "quickprint",
+      name: userShop?.name || "QuickPrint Hub",
+    };
+  }, [user]);
+
+  const [shopMeta, setShopMeta] = useState(resolveOwnerShopMeta);
+
+  React.useEffect(() => {
+    const syncMeta = () => setShopMeta(resolveOwnerShopMeta());
+    queueMicrotask(syncMeta);
+    window.addEventListener("printflow:shops-updated", syncMeta);
+    window.addEventListener("storage", syncMeta);
+    return () => {
+      window.removeEventListener("printflow:shops-updated", syncMeta);
+      window.removeEventListener("storage", syncMeta);
+    };
+  }, [resolveOwnerShopMeta]);
+
+  const shopSlug = shopMeta.slug;
+  const shopDisplayName = shopMeta.name;
 
   const customerUrl = typeof window !== "undefined"
     ? `${window.location.origin}/?store=${shopSlug}`
@@ -668,6 +696,7 @@ export function OwnerDashboard({ onNavigate }: OwnerDashboardProps) {
       {showStandeeModal && (
         <CounterStandeeModal
           customerUrl={customerUrl}
+          shopName={shopDisplayName}
           shopSlug={shopSlug}
           onClose={() => setShowStandeeModal(false)}
         />

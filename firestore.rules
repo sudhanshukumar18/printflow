@@ -2,20 +2,26 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Helper functions
     function isAuthenticated() {
       return request.auth != null;
     }
 
     function isAdmin() {
       return isAuthenticated() && (
-        request.auth.token.email == 'aeonslab@gmail.com' ||
-        request.auth.token.role == 'ADMIN'
+        request.auth.token.role == 'ADMIN' ||
+        request.auth.token.email == 'aeonslab@gmail.com'
+      );
+    }
+
+    function isShopOwnerOrMember(shopId) {
+      return isAuthenticated() && (
+        isAdmin() ||
+        request.auth.token.shopId == shopId ||
+        get(/databases/$(database)/documents/shops/$(shopId)).data.ownerId == request.auth.uid
       );
     }
 
     // ── Shops Registry ──
-    // Public read for customer storefront; mutations restricted to authenticated owner or admin
     match /shops/{shopId} {
       allow read: if true;
       allow create, update: if isAuthenticated() && (
@@ -26,36 +32,36 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ── Shop Staff Memberships (Strictly server-mutated via Admin SDK) ──
+    match /shopMembers/{memberId} {
+      allow create, update, delete: if false;
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        resource.data.userId == request.auth.uid ||
+        isShopOwnerOrMember(resource.data.shopId)
+      );
+    }
+
     // ── Platform Config ──
     match /platform_config/{docId} {
       allow read: if true;
       allow write: if isAdmin();
     }
 
-    // ── Orders ──
-    // All order mutations (creation, state transitions, payment verification) MUST go through server APIs via Admin SDK.
-    // Direct client writes are blocked.
+    // ── Orders & Subcollections ──
     match /orders/{orderId} {
-      // Direct mutations completely blocked on client
       allow create, update, delete: if false;
-
-      // Realtime read access for authenticated shop owner or platform admin:
-      // Verifies either via token shopId or document lookup on the shop's ownerId.
       allow read: if isAuthenticated() && (
         isAdmin() ||
-        resource.data.printCenterId == request.auth.token.shopId ||
-        get(/databases/$(database)/documents/shops/$(resource.data.printCenterId)).data.ownerId == request.auth.uid
+        resource.data.customerId == request.auth.uid ||
+        isShopOwnerOrMember(resource.data.printCenterId)
       );
 
-      // Issue History, File Versions, and Activity Timeline Subcollections
-      // Strictly server-mutated via Admin SDK; reads restricted to authorized shop owner/admin.
-      // Customers access sanitized order issues & versions via tracking-token/Clerk-verified API routes.
       match /issues/{issueId} {
         allow create, update, delete: if false;
         allow read: if isAuthenticated() && (
           isAdmin() ||
-          get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId == request.auth.token.shopId ||
-          get(/databases/$(database)/documents/shops/$(get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId)).data.ownerId == request.auth.uid
+          isShopOwnerOrMember(get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId)
         );
       }
 
@@ -63,8 +69,7 @@ service cloud.firestore {
         allow create, update, delete: if false;
         allow read: if isAuthenticated() && (
           isAdmin() ||
-          get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId == request.auth.token.shopId ||
-          get(/databases/$(database)/documents/shops/$(get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId)).data.ownerId == request.auth.uid
+          isShopOwnerOrMember(get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId)
         );
       }
 
@@ -72,23 +77,88 @@ service cloud.firestore {
         allow create, update, delete: if false;
         allow read: if isAuthenticated() && (
           isAdmin() ||
-          get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId == request.auth.token.shopId ||
-          get(/databases/$(database)/documents/shops/$(get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId)).data.ownerId == request.auth.uid
+          isShopOwnerOrMember(get(/databases/$(database)/documents/orders/$(orderId)).data.printCenterId)
         );
       }
     }
 
-    // ── Order Items ──
-    // Order items are managed strictly on server via Admin SDK
+    // ── Order Items (Tenant-scoped reads only) ──
     match /order_items/{itemId} {
       allow create, update, delete: if false;
-      allow read: if isAuthenticated();
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isShopOwnerOrMember(get(/databases/$(database)/documents/orders/$(resource.data.orderId)).data.printCenterId)
+      );
     }
 
-    // ── Users ──
+    // ── Users (Own profile or Admin only) ──
     match /users/{userId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
       allow write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+    }
+
+    // ── Setu Edition Collections (Strictly server-mutated via Admin SDK; tenant-isolated reads) ──
+    match /customers/{customerId} {
+      allow create, update, delete: if false;
+      allow read: if isAuthenticated() && isShopOwnerOrMember(resource.data.shopId);
+    }
+
+    match /services/{serviceId} {
+      allow create, update, delete: if false;
+      allow read: if isAuthenticated() && isShopOwnerOrMember(resource.data.shopId);
+    }
+
+    match /applications/{applicationId} {
+      allow create, update, delete: if false;
+      allow read: if isAuthenticated() && isShopOwnerOrMember(resource.data.shopId);
+    }
+
+    match /applicationStatusHistory/{historyId} {
+      allow create, update, delete: if false;
+      allow read: if isAuthenticated() && isShopOwnerOrMember(resource.data.shopId);
+    }
+
+    // Sensitive citizen documents metadata: block direct client access cleanly
+    match /customerDocuments/{docId} {
+      allow read, write: if false;
+    }
+
+    match /receipts/{receiptId} {
+      allow create, update, delete: if false;
+      allow read: if isAuthenticated() && isShopOwnerOrMember(resource.data.shopId);
+    }
+
+    match /transactions/{txId} {
+      allow create, update, delete: if false;
+      allow read: if isAuthenticated() && isShopOwnerOrMember(resource.data.shopId);
+    }
+
+    match /expenses/{expenseId} {
+      allow create, update, delete: if false;
+      allow read: if isAuthenticated() && isShopOwnerOrMember(resource.data.shopId);
+    }
+
+    match /counters/{counterId} {
+      allow create, update, delete: if false;
+      allow read: if true;
+    }
+
+    match /tokens/{tokenId} {
+      allow create, update, delete: if false;
+      allow read: if true;
+    }
+
+    match /notificationLogs/{logId} {
+      allow create, update, delete: if false;
+      allow read: if isAuthenticated() && isShopOwnerOrMember(resource.data.shopId);
+    }
+
+    match /auditLogs/{logId} {
+      allow read, write: if false;
+    }
+
+    match /backgroundJobs/{jobId} {
+      allow read, write: if false;
     }
 
     // ── Subscription Plans & Payments ──
@@ -98,7 +168,10 @@ service cloud.firestore {
     }
 
     match /subscription_payments/{paymentId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        resource.data.userId == request.auth.uid
+      );
       allow write: if isAdmin();
     }
   }

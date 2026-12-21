@@ -92,8 +92,46 @@ export function getShopById(id: string): PrintCenter | undefined {
   return shops.find((s) => s.id === id);
 }
 
+function stripPossessiveToken(value: string): string {
+  return value.replace(/'s\b/gi, "").replace(/s\b/gi, (m, offset, str) => {
+    // Only strip trailing 's' on a single first-token check when comparing possessive forms like jiteshs -> jitesh
+    const prev = offset > 0 ? str[offset - 1] : "";
+    return prev && /[a-z0-9]/i.test(prev) ? m : m;
+  });
+}
+
+function normalizeSlugStem(value: string): string {
+  return slugify(value.replace(/['’]s\b/gi, ""));
+}
+
+function matchesTokenOrStem(candidateSlug: string, targetSlug: string): boolean {
+  if (!candidateSlug || !targetSlug) return false;
+  if (candidateSlug === targetSlug) return true;
+  if (
+    candidateSlug.startsWith(`${targetSlug}-`) ||
+    candidateSlug.split("-")[0] === targetSlug
+  ) {
+    return true;
+  }
+  const candFirst = candidateSlug.split("-")[0] || "";
+  const targFirst = targetSlug.split("-")[0] || "";
+  if (
+    candFirst === `${targFirst}s` ||
+    targFirst === `${candFirst}s`
+  ) {
+    // Match "jitesh" <-> "jiteshs-xerox-center" cleanly without opening unrelated shops
+    return (
+      targetSlug === targFirst ||
+      candidateSlug === `${targFirst}s-${candidateSlug.slice(targFirst.length + 2)}` ||
+      candFirst === `${targFirst}s`
+    );
+  }
+  return false;
+}
+
 export function matchShopBySlug(shops: PrintCenter[], slug: string): PrintCenter | undefined {
   const clean = slugify(slug);
+  const stemClean = normalizeSlugStem(slug);
   if (!clean) return undefined;
 
   // 1. Exact slug or document ID match
@@ -102,18 +140,27 @@ export function matchShopBySlug(shops: PrintCenter[], slug: string): PrintCenter
   );
   if (exactSlug) return exactSlug;
 
-  // 2. Exact slugified shop name match (e.g. name: "Jitesh" -> "jitesh")
+  // 2. Exact slugified shop name match (e.g. name: "jitesh's Xerox Center" -> "jiteshs-xerox-center")
   const exactName = shops.find((s) => slugify(s.name || "") === clean);
   if (exactName) return exactName;
 
-  // 3. Prefix / first-word token match (e.g. "jitesh" -> "jitesh-xerox-center" or "Jitesh's Print Center")
+  // 3. Possessive-normalized exact match (e.g. "jitesh-xerox-center" <-> "jiteshs-xerox-center")
+  const stemExact = shops.find(
+    (s) =>
+      normalizeSlugStem(s.slug || "") === stemClean ||
+      normalizeSlugStem(s.name || "") === stemClean
+  );
+  if (stemExact) return stemExact;
+
+  // 4. Prefix / first-word token match (e.g. "jitesh" -> "jiteshs-xerox-center" or "jitesh-xerox-center")
   const prefixMatches = shops.filter((s) => {
     const sSlug = slugify(s.slug || "");
     const sName = slugify(s.name || "");
+    const sNameStem = normalizeSlugStem(s.name || "");
     return (
-      sSlug.startsWith(`${clean}-`) ||
-      sName.startsWith(`${clean}-`) ||
-      sName.split("-")[0] === clean
+      matchesTokenOrStem(sSlug, clean) ||
+      matchesTokenOrStem(sName, clean) ||
+      matchesTokenOrStem(sNameStem, stemClean)
     );
   });
   if (prefixMatches.length >= 1) {
@@ -122,6 +169,8 @@ export function matchShopBySlug(shops: PrintCenter[], slug: string): PrintCenter
 
   return undefined;
 }
+
+void stripPossessiveToken;
 
 export function getShopBySlug(slug: string): PrintCenter | undefined {
   const shops = getAllShops();

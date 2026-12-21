@@ -8,44 +8,52 @@ service firebase.storage {
 
     function isAdmin() {
       return isAuthenticated() && (
-        request.auth.token.email == 'aeonslab@gmail.com' ||
-        request.auth.token.role == 'ADMIN'
+        request.auth.token.role == 'ADMIN' ||
+        request.auth.token.email == 'aeonslab@gmail.com'
       );
     }
 
     // ── Order Uploaded Documents ──
+    // Walk-in customer QR orders may upload < 50MB PDF/Doc/Image files;
+    // downloads are mediated via ownership-verified /api/orders/[id]/files/view or authenticated shop context.
     match /orders/{orderId}/{fileName} {
-      // Scoped upload: Size must be strictly under 50MB and matching allowed document/image MIME types
       allow write: if request.resource.size < 50 * 1024 * 1024
                    && (request.resource.contentType.matches('application/pdf') ||
                        request.resource.contentType.matches('application/vnd.openxmlformats-officedocument.*') ||
                        request.resource.contentType.matches('application/msword') ||
                        request.resource.contentType.matches('image/.*'));
 
-      // Files can only be inspected by authenticated shop owner or admin, NEVER public
       allow read: if isAuthenticated();
-
-      // Direct client deletion is prohibited — handled via server retention cleanup process
       allow delete: if false;
     }
 
     // ── Corrected File Versions (Immutable versioned re-uploads) ──
-    // Server-mediated writes only after verifying customer ownership & issue status.
     match /orders/{orderId}/versions/{versionId}/{fileName} {
       allow read: if isAuthenticated();
       allow write, delete: if false;
     }
 
     // ── Customer Payment Proofs (Restricted visibility) ──
-    // Server-mediated writes and reads only via ownership-verified API endpoints.
     match /orders/{orderId}/payment-proofs/{proofId}/{fileName} {
       allow read, write, delete: if false;
     }
 
-    // ── Shop Assets & Standees ──
-    match /shops/{shopId}/{allPaths=**} {
+    // ── Setu Document Vault & Issued Certificates (Strictly Private — Server Proxy / Signed URL Only) ──
+    match /shops/{shopId}/vault/{allPaths=**} {
+      allow read, write, delete: if false;
+    }
+
+    match /shops/{shopId}/certificates/{allPaths=**} {
+      allow read, write, delete: if false;
+    }
+
+    // ── Shop Public Branding Assets (Logos, Counter Standees) ──
+    match /shops/{shopId}/assets/{fileName} {
       allow read: if true;
-      allow write: if isAuthenticated();
+      allow write: if isAuthenticated() && (isAdmin() || request.auth.token.shopId == shopId)
+                   && request.resource.size < 10 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+      allow delete: if false;
     }
   }
 }

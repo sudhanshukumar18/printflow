@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServerAuthContext } from "@/lib/server/auth";
 import { getAdminAuth, getAdminDb, isFirebaseAdminConfigured } from "@/lib/server/firebase-admin";
+import { listMembershipsForUser } from "@/lib/server/repositories/shop-member-repo";
 
 export async function POST() {
   try {
@@ -24,32 +25,44 @@ export async function POST() {
       );
     }
 
-    // Resolve user's owned shopId for Firestore security rule claims
-    let shopId = `center_${authCtx.userId.replace(/[^a-zA-Z0-9]/g, "_")}`;
-    const adminDb = getAdminDb();
-    if (adminDb) {
-      try {
-        const shopSnap = await adminDb
-          .collection("shops")
-          .where("ownerId", "==", authCtx.userId)
-          .limit(1)
-          .get();
-        if (!shopSnap.empty) {
-          shopId = shopSnap.docs[0].id;
+    // Resolve user's primary shopId and role via shopMembers first, then legacy shops.ownerId
+    let shopId = "";
+    let staffRole = authCtx.isAdmin ? "ADMIN" : "PRINT_CENTER_OWNER";
+
+    const memberships = await listMembershipsForUser({
+      userId: authCtx.userId,
+      email: authCtx.email,
+    }).catch(() => []);
+
+    if (memberships.length > 0) {
+      shopId = memberships[0].shopId;
+      if (!authCtx.isAdmin) {
+        staffRole = memberships[0].role;
+      }
+    } else {
+      const adminDb = getAdminDb();
+      if (adminDb) {
+        try {
+          const shopSnap = await adminDb
+            .collection("shops")
+            .where("ownerId", "==", authCtx.userId)
+            .limit(1)
+            .get();
+          if (!shopSnap.empty) {
+            shopId = shopSnap.docs[0].id;
+          }
+        } catch {
+          // Non-fatal fallback
         }
-      } catch {
-        // Fallback to deterministic shopId
       }
     }
 
-    // Role & shop claims
     const claims: Record<string, string> = {
-      role: authCtx.isAdmin ? "ADMIN" : "PRINT_CENTER_OWNER",
+      role: staffRole,
       email: authCtx.email,
-      shopId,
+      ...(shopId ? { shopId } : {}),
     };
 
-    // Mint custom Firebase token tied strictly to verified Clerk userId
     const customToken = await adminAuth.createCustomToken(authCtx.userId, claims);
 
     return NextResponse.json({

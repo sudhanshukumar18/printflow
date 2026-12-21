@@ -6,9 +6,10 @@ import {
   LayoutDashboard, Printer, Layers, BarChart3,
   Settings, Bell, LogOut, User, Store, Menu, X,
   ShieldCheck, AlertTriangle, Lock, ShieldAlert,
-  Sparkles, CheckCircle2
+  Sparkles, CheckCircle2, WifiOff
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
+import { useNetworkStatus } from "@/hooks/use-network-status";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { useSubscription } from "@/hooks/use-subscription";
 import { OwnerDashboard } from "./dashboard/owner-dashboard";
@@ -20,15 +21,17 @@ import { SectionErrorBoundary } from "../common/section-error-boundary";
 import { NotificationsPanel } from "../notifications/notifications-panel";
 import { OrderInspectModal } from "./queue/order-inspect-modal";
 import { ClerkOwnerSidebarFooter } from "../auth/clerk-owner-profile";
-import { getShopForUser, getAllShops, isUserAdmin } from "@/lib/multi-shop";
+import { getShopForUser, getAllShops, isUserAdmin, saveShop, slugify } from "@/lib/multi-shop";
+import { saveShopToDB } from "@/lib/db-service";
 import { getDaysRemaining } from "@/lib/subscription";
 import type { PrintCenter } from "@/lib/types";
 import { OwnerPickupScreen } from "./pickup/owner-pickup-screen";
 
 type OwnerTab = "dashboard" | "queue" | "pickup" | "services" | "analytics" | "settings";
-type SettingsSubtab = "profile" | "security" | "shop" | "ordering" | "messaging" | "appearance" | "data" | "support";
+type SettingsSubtab = "profile" | "security" | "shop" | "staff" | "ordering" | "messaging" | "appearance" | "data" | "support";
 
 export function OwnerApp() {
+  const isOnline = useNetworkStatus();
   const [activeTab, setActiveTab] = useState<OwnerTab>("dashboard");
   const [settingsSubtab, setSettingsSubtab] = useState<SettingsSubtab>("profile");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -56,8 +59,42 @@ export function OwnerApp() {
   // Determine if active user has Admin privileges — strictly sudhanshu18k@gmail.com
   const userIsAdmin = Boolean(user && isUserAdmin(user));
 
-  // Load active shop name
+  // Load active shop name and auto-sync local shop edits to local/cloud registry
   useEffect(() => {
+    const syncLocalShopRecord = (parsed: {
+      id?: string;
+      name?: string;
+      slug?: string;
+      address?: string;
+      phone?: string;
+      upiId?: string;
+      createdAt?: string;
+    }) => {
+      if (!parsed?.name || !parsed.name.trim()) return;
+      const cleanName = parsed.name.trim();
+      const shopId = user?.printCenterId || parsed.id || "center_001";
+      const cleanSlug = slugify(parsed.slug || cleanName) || "quickprint";
+      const localRecord: PrintCenter = {
+        id: shopId,
+        ownerId: user?.id || "owner_admin",
+        name: cleanName,
+        slug: cleanSlug,
+        address: parsed.address || "Shop Counter",
+        phone: parsed.phone || "+91 98765 00000",
+        upiId: parsed.upiId || `${cleanSlug}@upi`,
+        status: "ACTIVE",
+        createdAt: parsed.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      const existing = getAllShops().find((s) => s.id === shopId);
+      if (!existing || existing.name !== cleanName || existing.slug !== cleanSlug) {
+        saveShop(localRecord);
+      }
+      if (user?.id) {
+        void saveShopToDB(localRecord).catch(() => {});
+      }
+    };
+
     const loadShopInfo = () => {
       try {
         const saved = localStorage.getItem("printflow_shop_info");
@@ -65,12 +102,16 @@ export function OwnerApp() {
           const parsed = JSON.parse(saved);
           if (parsed.name && parsed.name.trim()) {
             setShopName(parsed.name.trim());
+            syncLocalShopRecord(parsed);
             return;
           }
         }
         const userShop = getShopForUser(user);
         if (userShop) {
           setShopName(userShop.name);
+          if (user?.id) {
+            void saveShopToDB(userShop).catch(() => {});
+          }
           return;
         }
       } catch { }
@@ -679,6 +720,29 @@ export function OwnerApp() {
               />
               {isReadOnly ? "Read-Only" : "Live Counter"}
             </span>
+
+            {!isOnline && (
+              <span
+                className="pf-owner-header-pills"
+                title="Internet connection lost. Form drafts remain safe; submissions require server confirmation."
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  padding: "4px 10px",
+                  borderRadius: 999,
+                  background: "#fffbeb",
+                  border: "1px solid #fde68a",
+                  color: "#b45309",
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <WifiOff size={12} />
+                <span>Offline</span>
+              </span>
+            )}
           </div>
         </div>
 

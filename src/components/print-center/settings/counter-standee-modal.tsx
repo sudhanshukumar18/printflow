@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 import { DEMO_PRINT_CENTER } from "@/lib/mock-data";
 import { slugify, saveShop } from "@/lib/multi-shop";
-import { saveShopToDB } from "@/lib/db-service";
+import { saveShopToDBWithStatus } from "@/lib/db-service";
 import { generateQrDataUrl, generateQrSvg } from "@/lib/qr-service";
 import { useAuth } from "@/contexts/auth-context";
 
@@ -156,7 +156,7 @@ export function CounterStandeeModal({
   onClose,
 }: CounterStandeeModalProps) {
   const { user: authUser } = useAuth();
-  const [savedShopFeedback, setSavedShopFeedback] = useState(false);
+  const [savedShopFeedback, setSavedShopFeedback] = useState<"idle" | "cloud" | "local">("idle");
   const isClient = useSyncExternalStore(
     emptySubscribe,
     () => true,
@@ -338,9 +338,12 @@ export function CounterStandeeModal({
         updatedAt: new Date().toISOString(),
       };
       saveShop(shopRecord);
-      await saveShopToDB(shopRecord).catch(() => {});
-      setSavedShopFeedback(true);
-      setTimeout(() => setSavedShopFeedback(false), 2000);
+      const res = await saveShopToDBWithStatus(shopRecord).catch(() => ({
+        shop: shopRecord,
+        cloudPersisted: false,
+      }));
+      setSavedShopFeedback(res.cloudPersisted ? "cloud" : "local");
+      setTimeout(() => setSavedShopFeedback("idle"), 2500);
     } catch {}
   };
 
@@ -1092,14 +1095,23 @@ export function CounterStandeeModal({
                       padding: "8px 12px",
                       borderRadius: 9,
                       border: "none",
-                      background: savedShopFeedback ? "#059669" : currentTheme.primary,
+                      background:
+                        savedShopFeedback === "cloud"
+                          ? "#059669"
+                          : savedShopFeedback === "local"
+                            ? "#d97706"
+                            : currentTheme.primary,
                       color: "#ffffff",
                       fontSize: 12,
                       fontWeight: 700,
                       cursor: "pointer",
                     }}
                   >
-                    {savedShopFeedback ? "Saved Store Link!" : "Save Store Link & Info"}
+                    {savedShopFeedback === "cloud"
+                      ? "Saved & Synced to Cloud!"
+                      : savedShopFeedback === "local"
+                        ? "Saved Locally (Needs Vercel Cloud Keys)"
+                        : "Save Store Link & Info"}
                   </button>
                 </div>
               )}

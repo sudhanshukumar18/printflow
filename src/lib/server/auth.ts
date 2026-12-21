@@ -32,7 +32,8 @@ export async function getServerAuthContext(): Promise<ServerAuthContext | null> 
 
 /**
  * Asserts whether a given user is authorized to administer a shop.
- * Returns true if the user is a platform superadmin OR if the shop's ownerId === userId.
+ * Verifies platform SuperAdmin, active shopMembers membership, or legacy ownerId.
+ * Fails closed whenever Firebase Admin DB is unavailable.
  */
 export async function verifyShopOwnership(
   userId: string,
@@ -44,12 +45,24 @@ export async function verifyShopOwnership(
 
   const db = getAdminDb();
   if (!db) {
-    // If Admin SDK is in fallback mode, allow owner verification through shop id convention
-    // e.g. center_<clerk_user_id>
-    return shopId.includes(userId.replace(/[^a-zA-Z0-9]/g, "_")) || shopId === "center_001";
+    // Fail closed: never grant fallback ownership of center_001 or substring-matched IDs
+    return false;
   }
 
   try {
+    const memberSnap = await db
+      .collection("shopMembers")
+      .where("shopId", "==", shopId)
+      .where("userId", "==", userId)
+      .where("status", "==", "ACTIVE")
+      .limit(1)
+      .get();
+
+    if (!memberSnap.empty) {
+      const role = (memberSnap.docs[0].data() as { role?: string })?.role;
+      return role === "OWNER" || role === "OPERATOR" || role === "ACCOUNTANT";
+    }
+
     const snap = await db.collection("shops").doc(shopId).get();
     if (!snap.exists) return false;
     const shopData = snap.data();
