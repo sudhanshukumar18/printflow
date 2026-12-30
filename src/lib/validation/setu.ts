@@ -180,6 +180,74 @@ export const vaultMetadataSchema = z.object({
   retentionDays: z.number().int().min(1).max(3650).default(90),
 });
 
+export const applicationPackageSchema = z.object({
+  shopId: z.string().trim().min(2).max(120),
+  applicationId: z.string().trim().min(2).max(160),
+  docIds: z.array(z.string().trim().min(2).max(160)).max(30).default([]),
+  paperSize: z.enum(["A4", "A3", "A5", "LEGAL", "LETTER"]).default("A4"),
+  colorMode: z.enum(["BW", "COLOR"]).default("BW"),
+  sides: z.enum(["SINGLE", "DOUBLE"]).default("SINGLE"),
+  copies: z.number().int().min(1).max(50).default(1),
+  includeCoverSheet: z.boolean().default(true),
+  mode: z.enum(["DOWNLOAD_PDF", "SEND_TO_QUEUE"]).default("DOWNLOAD_PDF"),
+});
+
+export const applicationBatchPrintSchema = z.object({
+  shopId: z.string().trim().min(2).max(120),
+  applicationIds: z.array(z.string().trim().min(2).max(160)).min(1).max(20),
+  paperSize: z.enum(["A4", "A3", "A5", "LEGAL", "LETTER"]).default("A4"),
+  colorMode: z.enum(["BW", "COLOR"]).default("BW"),
+  sides: z.enum(["SINGLE", "DOUBLE"]).default("SINGLE"),
+  includeCoverSheet: z.boolean().default(true),
+  mode: z.enum(["ZIP", "SEND_TO_QUEUE"]).default("ZIP"),
+});
+
+export const setuEnqueuePrintSchema = z.object({
+  shopId: z.string().trim().min(2).max(120),
+  customerName: z.string().trim().min(2).max(120).default("Counter Customer"),
+  customerPhone: z.string().trim().min(6).max(20).default("9999999999"),
+  customerNotes: z.string().trim().max(400).optional(),
+  paperSize: z.enum(["A4", "A3", "A5", "LEGAL", "LETTER"]).default("A4"),
+  colorMode: z.enum(["BW", "COLOR"]).default("BW"),
+  sides: z.enum(["SINGLE", "DOUBLE"]).default("SINGLE"),
+  copies: z.number().int().min(1).max(100).default(1),
+  applicationId: z.string().trim().max(160).optional(),
+});
+
+export const tokenIssueSchema = z.object({
+  shopId: z.string().trim().min(2).max(120),
+  customerName: z.string().trim().min(1, "Customer name required").max(120),
+  customerPhone: z.string().trim().max(20).optional(),
+  serviceName: z.string().trim().min(2, "Select a service").max(120),
+  counterNumber: z.number().int().min(1).max(20).default(1),
+  priority: z.boolean().default(false),
+});
+
+export const tokenActionSchema = z.union([
+  z.object({
+    action: z.literal("CALL_NEXT"),
+    shopId: z.string().trim().min(2).max(120),
+    counterNumber: z.number().int().min(1).max(20).default(1),
+  }),
+  z.object({
+    shopId: z.string().trim().min(2).max(120),
+    tokenId: z.string().trim().min(2).max(160),
+    status: z.enum(["WAITING", "CALLING", "SERVING", "COMPLETED", "CANCELLED"]),
+    counterNumber: z.number().int().min(1).max(20).optional(),
+  }),
+]);
+
+export const notificationLogCreateSchema = z.object({
+  shopId: z.string().trim().min(2).max(120),
+  customerId: z.string().trim().max(160).optional(),
+  customerName: z.string().trim().min(1).max(120),
+  phone: z.string().trim().min(6).max(20),
+  applicationId: z.string().trim().max(160).optional(),
+  applicationNumber: z.string().trim().max(60).optional(),
+  template: z.string().trim().min(2).max(60),
+  messagePreview: z.string().trim().min(2).max(600),
+});
+
 export const APPLICATION_STATUS_VALUES = [
   "DRAFT",
   "DOCUMENTS_PENDING",
@@ -251,6 +319,12 @@ export type ApplicationPatchInput = z.infer<typeof applicationPatchSchema>;
 export type ApplicationStatusUpdateInput = z.infer<typeof applicationStatusUpdateSchema>;
 export type ReceiptCreateInput = z.infer<typeof receiptCreateSchema>;
 export type VaultMetadataInput = z.infer<typeof vaultMetadataSchema>;
+export type ApplicationPackageInput = z.infer<typeof applicationPackageSchema>;
+export type ApplicationBatchPrintInput = z.infer<typeof applicationBatchPrintSchema>;
+export type SetuEnqueuePrintInput = z.infer<typeof setuEnqueuePrintSchema>;
 export type ExpenseCreateInput = z.infer<typeof expenseCreateSchema>;
 export type BillingPaymentInput = z.infer<typeof billingPaymentSchema>;
 export type UploadSessionRequestInput = z.infer<typeof uploadSessionRequestSchema>;
+export type TokenIssueInput = z.infer<typeof tokenIssueSchema>;
+export type TokenActionInput = z.infer<typeof tokenActionSchema>;
+export type NotificationLogCreateInput = z.infer<typeof notificationLogCreateSchema>;

@@ -197,3 +197,115 @@ export interface SetuExpense {
   recordedBy: string;
   createdAt: string;
 }
+
+export type SetuTokenStatus =
+  | "WAITING"
+  | "CALLING"
+  | "SERVING"
+  | "COMPLETED"
+  | "CANCELLED";
+
+export interface SetuToken {
+  id: string;
+  shopId: string;
+  dateKey: string;
+  tokenNumber: number;
+  displayCode: string;
+  customerName: string;
+  customerPhone?: string;
+  serviceName: string;
+  counterNumber: number;
+  status: SetuTokenStatus;
+  priority: boolean;
+  estimatedWaitMins: number;
+  calledAt?: string | null;
+  completedAt?: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicQueueBoardData {
+  shopName: string;
+  shopSlug: string;
+  dateKey: string;
+  countersServing: Array<{
+    counterNumber: number;
+    displayCode: string;
+    serviceName: string;
+    status: "CALLING" | "SERVING";
+  }>;
+  waitingList: Array<{
+    displayCode: string;
+    serviceName: string;
+    priority: boolean;
+    estimatedWaitMins: number;
+  }>;
+  stats: {
+    waitingCount: number;
+    servingCount: number;
+    completedToday: number;
+  };
+  updatedAt: string;
+}
+
+export interface SetuNotificationLog {
+  id: string;
+  shopId: string;
+  customerId?: string | null;
+  customerName: string;
+  phone: string;
+  applicationId?: string | null;
+  applicationNumber?: string | null;
+  template: string;
+  channel: "WHATSAPP_LINK";
+  messagePreview: string;
+  sentBy: string;
+  createdAt: string;
+}
+
+export type SetuReportRange = "TODAY" | "7D" | "30D" | "ALL";
+
+export interface SetuAnalyticsReport {
+  range: SetuReportRange;
+  generatedAt: string;
+  kpis: {
+    totalCustomers: number;
+    newCustomersInRange: number;
+    totalApplications: number;
+    pendingApplications: number;
+    completedApplications: number;
+    completionRatePercent: number;
+    shopNetRevenue: number;
+    serviceRevenue: number;
+    printingRevenue: number;
+    govFeePassThrough: number;
+    collectedCashAndUpi: number;
+    outstandingBalance: number;
+    totalExpenses: number;
+    estimatedNetProfit: number;
+    waitingTokensToday: number;
+  };
+  dailySeries: Array<{
+    date: string;
+    label: string;
+    shopRevenue: number;
+    govPassThrough: number;
+    expenses: number;
+    applicationsCount: number;
+  }>;
+  servicePopularity: Array<{
+    serviceName: string;
+    category: SetuServiceCategory;
+    count: number;
+    shopRevenue: number;
+  }>;
+  statusBreakdown: Array<{
+    status: SetuApplicationStatus;
+    count: number;
+  }>;
+  expenseByCategory: Array<{
+    category: SetuExpense["category"];
+    amount: number;
+  }>;
+}

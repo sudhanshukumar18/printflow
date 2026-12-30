@@ -154,77 +154,157 @@ describe("Setu Phase 3 Zod Validation Schemas", () => {
 
 describe("Setu Core API Routes Reject Unauthenticated Callers", () => {
   it("rejects anonymous access across all Setu Phase 3 endpoints (401)", async () => {
-    const [
-      custRes,
-      svcRes,
-      appRes,
-      statusRes,
-      vaultListRes,
-      vaultViewRes,
-      billingRes,
-      txRes,
-      expRes,
-    ] = await Promise.all([
-      (await import("@/app/api/setu/customers/route")).GET(
-        new Request("http://localhost:3000/api/setu/customers?shopId=center_001")
-      ),
-      (await import("@/app/api/setu/services/route")).GET(
-        new Request("http://localhost:3000/api/setu/services?shopId=center_001")
-      ),
-      (await import("@/app/api/setu/applications/route")).GET(
-        new Request("http://localhost:3000/api/setu/applications?shopId=center_001")
-      ),
-      (await import("@/app/api/setu/applications/status/route")).POST(
-        new Request("http://localhost:3000/api/setu/applications/status", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            shopId: "center_001",
-            applicationId: "app_1",
-            toStatus: "SUBMITTED",
-          }),
+    const customersRoute = await import("@/app/api/setu/customers/route");
+    const servicesRoute = await import("@/app/api/setu/services/route");
+    const applicationsRoute = await import("@/app/api/setu/applications/route");
+    const appStatusRoute = await import("@/app/api/setu/applications/status/route");
+    const vaultRoute = await import("@/app/api/setu/vault/route");
+    const vaultViewRoute = await import("@/app/api/setu/vault/[docId]/view/route");
+    const billingRoute = await import("@/app/api/setu/billing/route");
+    const txRoute = await import("@/app/api/setu/billing/transactions/route");
+    const expensesRoute = await import("@/app/api/setu/expenses/route");
+
+    const jsonPost = (url: string, payload: Record<string, unknown>) =>
+      new Request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+    const jsonPatch = (url: string, payload: Record<string, unknown>) =>
+      new Request(url, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+    const vaultFormData = new FormData();
+    vaultFormData.set("shopId", "center_001");
+    vaultFormData.set("customerId", "cust_1");
+    vaultFormData.set("category", "AADHAAR");
+    vaultFormData.set("label", "Aadhaar Front");
+    vaultFormData.set("consentAccepted", "true");
+    vaultFormData.set("retentionDays", "60");
+    vaultFormData.set(
+      "file",
+      new File([new TextEncoder().encode("%PDF-1.4\n")], "aadhaar.pdf", {
+        type: "application/pdf",
+      })
+    );
+
+    const responses = await Promise.all([
+      customersRoute.GET(new Request("http://localhost:3000/api/setu/customers?shopId=center_001")),
+      customersRoute.POST(
+        jsonPost("http://localhost:3000/api/setu/customers", {
+          shopId: "center_001",
+          name: "Ramesh Patil",
+          phone: "9876543210",
+          consentAccepted: true,
         })
       ),
-      (await import("@/app/api/setu/vault/route")).GET(
-        new Request("http://localhost:3000/api/setu/vault?shopId=center_001")
+      customersRoute.PATCH(
+        jsonPatch("http://localhost:3000/api/setu/customers", {
+          shopId: "center_001",
+          customerId: "cust_1",
+          name: "Ramesh Patil",
+        })
       ),
-      (await import("@/app/api/setu/vault/[docId]/view/route")).GET(
+      customersRoute.DELETE(
+        new Request("http://localhost:3000/api/setu/customers?shopId=center_001&customerId=cust_1", {
+          method: "DELETE",
+        })
+      ),
+      servicesRoute.GET(new Request("http://localhost:3000/api/setu/services?shopId=center_001")),
+      servicesRoute.POST(
+        jsonPost("http://localhost:3000/api/setu/services", {
+          action: "SEED_DEFAULTS",
+          shopId: "center_001",
+        })
+      ),
+      servicesRoute.PATCH(
+        jsonPatch("http://localhost:3000/api/setu/services", {
+          shopId: "center_001",
+          serviceId: "gsvc_1",
+          active: true,
+        })
+      ),
+      applicationsRoute.GET(
+        new Request("http://localhost:3000/api/setu/applications?shopId=center_001")
+      ),
+      applicationsRoute.POST(
+        jsonPost("http://localhost:3000/api/setu/applications", {
+          shopId: "center_001",
+          customerId: "cust_1",
+          serviceId: "gsvc_1",
+        })
+      ),
+      applicationsRoute.PATCH(
+        jsonPatch("http://localhost:3000/api/setu/applications", {
+          shopId: "center_001",
+          applicationId: "app_1",
+          operatorNotes: "Verified scan",
+        })
+      ),
+      appStatusRoute.POST(
+        jsonPost("http://localhost:3000/api/setu/applications/status", {
+          shopId: "center_001",
+          applicationId: "app_1",
+          toStatus: "SUBMITTED",
+        })
+      ),
+      vaultRoute.GET(new Request("http://localhost:3000/api/setu/vault?shopId=center_001")),
+      vaultRoute.POST(
+        new Request("http://localhost:3000/api/setu/vault", {
+          method: "POST",
+          body: vaultFormData,
+        })
+      ),
+      vaultRoute.DELETE(
+        new Request("http://localhost:3000/api/setu/vault?shopId=center_001&docId=vdoc_1", {
+          method: "DELETE",
+        })
+      ),
+      vaultViewRoute.GET(
         new Request("http://localhost:3000/api/setu/vault/vdoc_1/view?shopId=center_001"),
         { params: Promise.resolve({ docId: "vdoc_1" }) }
       ),
-      (await import("@/app/api/setu/billing/route")).GET(
-        new Request("http://localhost:3000/api/setu/billing?shopId=center_001")
-      ),
-      (await import("@/app/api/setu/billing/transactions/route")).POST(
-        new Request("http://localhost:3000/api/setu/billing/transactions", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            shopId: "center_001",
-            receiptId: "rcp_1",
-            customerId: "cust_1",
-            idempotencyKey: "key_12345678",
-            amount: 50,
-            method: "CASH",
-          }),
+      billingRoute.GET(new Request("http://localhost:3000/api/setu/billing?shopId=center_001")),
+      billingRoute.POST(
+        jsonPost("http://localhost:3000/api/setu/billing", {
+          shopId: "center_001",
+          customerId: "cust_1",
+          govFee: 34,
+          serviceCharge: 66,
         })
       ),
-      (await import("@/app/api/setu/expenses/route")).GET(
-        new Request("http://localhost:3000/api/setu/expenses?shopId=center_001")
+      txRoute.POST(
+        jsonPost("http://localhost:3000/api/setu/billing/transactions", {
+          shopId: "center_001",
+          receiptId: "rcp_1",
+          customerId: "cust_1",
+          idempotencyKey: "key_12345678",
+          amount: 50,
+          method: "CASH",
+        })
+      ),
+      expensesRoute.GET(new Request("http://localhost:3000/api/setu/expenses?shopId=center_001")),
+      expensesRoute.POST(
+        jsonPost("http://localhost:3000/api/setu/expenses", {
+          shopId: "center_001",
+          category: "PAPER",
+          amount: 500,
+          description: "A4 paper bundle",
+          date: "2026-12-30",
+        })
+      ),
+      expensesRoute.DELETE(
+        new Request("http://localhost:3000/api/setu/expenses?shopId=center_001&expenseId=exp_1", {
+          method: "DELETE",
+        })
       ),
     ]);
 
-    for (const r of [
-      custRes,
-      svcRes,
-      appRes,
-      statusRes,
-      vaultListRes,
-      vaultViewRes,
-      billingRes,
-      txRes,
-      expRes,
-    ]) {
+    for (const r of responses) {
       expect(r.status).toBe(401);
     }
   });

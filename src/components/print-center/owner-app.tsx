@@ -7,13 +7,18 @@ import {
   Settings, Bell, LogOut, User, Store, Menu, X,
   ShieldCheck, AlertTriangle, Lock, ShieldAlert,
   Sparkles, CheckCircle2, WifiOff, Users, Landmark,
-  FileCheck2, FolderLock, Wallet
+  FileCheck2, FolderLock, Wallet, FileStack, Camera,
+  Ticket, TrendingUp
 } from "lucide-react";
 import { SetuCustomersPanel } from "@/components/setu/setu-customers-panel";
 import { SetuGovServicesPanel } from "@/components/setu/setu-gov-services-panel";
 import { SetuApplicationsPanel } from "@/components/setu/setu-applications-panel";
 import { SetuVaultPanel } from "@/components/setu/setu-vault-panel";
 import { SetuBillingPanel } from "@/components/setu/setu-billing-panel";
+import { SetuPdfToolsPanel } from "@/components/setu/setu-pdf-tools-panel";
+import { SetuPhotoStudioPanel } from "@/components/setu/setu-photo-studio-panel";
+import { SetuTokensPanel } from "@/components/setu/setu-tokens-panel";
+import { SetuReportsPanel } from "@/components/setu/setu-reports-panel";
 import { useAuth } from "@/contexts/auth-context";
 import { useNetworkStatus } from "@/hooks/use-network-status";
 import { useOrderStore } from "@/contexts/order-store-context";
@@ -42,6 +47,10 @@ type OwnerTab =
   | "setu_services"
   | "setu_vault"
   | "setu_billing"
+  | "setu_pdf_tools"
+  | "setu_photo_studio"
+  | "setu_tokens"
+  | "setu_reports"
   | "services"
   | "analytics"
   | "settings";
@@ -152,6 +161,7 @@ export function OwnerApp() {
   const unreadNotifs = user ? getUnreadCount(user.id, user.role) : 0;
   const inspectingOrder = inspectingOrderId ? getOrderById(inspectingOrderId) : undefined;
   const activeShopId = user?.printCenterId || getShopForUser(user)?.id || "center_001";
+  const activeShopSlug = slugify(getShopForUser(user)?.slug || shopName || activeShopId);
 
   const renderContent = () => {
     switch (activeTab) {
@@ -174,6 +184,33 @@ export function OwnerApp() {
               shopName={shopName}
               preselectedCustomerId={setuTargetCustomerId}
               onReceiptCreated={() => setActiveTab("setu_billing")}
+              onOrderQueued={() => setActiveTab("queue")}
+            />
+          </SectionErrorBoundary>
+        );
+      case "setu_pdf_tools":
+        return (
+          <SectionErrorBoundary
+            sectionName="Smart PDF & Document Tools"
+            resetLabel="Back to Overview"
+            onResetAction={() => setActiveTab("dashboard")}
+          >
+            <SetuPdfToolsPanel
+              shopId={activeShopId}
+              onOrderQueued={() => setActiveTab("queue")}
+            />
+          </SectionErrorBoundary>
+        );
+      case "setu_photo_studio":
+        return (
+          <SectionErrorBoundary
+            sectionName="Setu Photo Studio"
+            resetLabel="Back to Overview"
+            onResetAction={() => setActiveTab("dashboard")}
+          >
+            <SetuPhotoStudioPanel
+              shopId={activeShopId}
+              onOrderQueued={() => setActiveTab("queue")}
             />
           </SectionErrorBoundary>
         );
@@ -231,6 +268,26 @@ export function OwnerApp() {
             <SetuBillingPanel shopId={activeShopId} shopName={shopName} />
           </SectionErrorBoundary>
         );
+      case "setu_tokens":
+        return (
+          <SectionErrorBoundary
+            sectionName="Token & Counter Queue"
+            resetLabel="Back to Overview"
+            onResetAction={() => setActiveTab("dashboard")}
+          >
+            <SetuTokensPanel shopId={activeShopId} shopSlug={activeShopSlug} />
+          </SectionErrorBoundary>
+        );
+      case "setu_reports":
+        return (
+          <SectionErrorBoundary
+            sectionName="Setu Business Reports"
+            resetLabel="Back to Overview"
+            onResetAction={() => setActiveTab("dashboard")}
+          >
+            <SetuReportsPanel shopId={activeShopId} shopName={shopName} />
+          </SectionErrorBoundary>
+        );
       case "services":
         return <OwnerServices />;
       case "analytics":
@@ -257,6 +314,10 @@ export function OwnerApp() {
     { id: "setu_services" as const, label: "Gov Catalog", icon: Landmark, group: "setu" as const },
     { id: "setu_vault" as const, label: "Doc Vault", icon: FolderLock, group: "setu" as const },
     { id: "setu_billing" as const, label: "Billing & Cash", icon: Wallet, group: "setu" as const },
+    { id: "setu_pdf_tools" as const, label: "PDF & Doc Tools", icon: FileStack, group: "setu" as const },
+    { id: "setu_photo_studio" as const, label: "Photo Studio", icon: Camera, group: "setu" as const },
+    { id: "setu_tokens" as const, label: "Token Queue", icon: Ticket, group: "setu" as const },
+    { id: "setu_reports" as const, label: "Setu Reports", icon: TrendingUp, group: "setu" as const },
     { id: "services" as const, label: "Services & Rates", icon: Layers, group: "manage" as const },
     { id: "analytics" as const, label: "Analytics", icon: BarChart3, group: "manage" as const },
     { id: "settings" as const, label: "Settings", icon: Settings, group: "manage" as const },

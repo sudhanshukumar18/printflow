@@ -14,15 +14,19 @@ import {
   ExternalLink,
   ArrowRight,
   Upload,
+  Printer,
+  Archive,
 } from "lucide-react";
 import {
   useCreateApplicationMutation,
   useCreateReceiptMutation,
+  useLogNotificationMutation,
   usePatchApplicationMutation,
   useSetuApplicationDetailQuery,
   useSetuApplicationsQuery,
   useSetuCustomersQuery,
   useSetuGovServicesQuery,
+  useSetuNotificationLogsQuery,
   useSetuVaultQuery,
   useTransitionApplicationStatusMutation,
   useUploadVaultDocumentMutation,
@@ -42,12 +46,14 @@ import {
 import { formatCurrency } from "@/lib/utils";
 import type { SetuApplicationStatus } from "@/lib/types/setu";
 import { SetuEmptyState, SetuErrorBanner, SetuModal } from "./setu-ui-primitives";
+import { SetuPackageGeneratorModal } from "./setu-package-modal";
 
 interface SetuApplicationsPanelProps {
   shopId: string;
   shopName: string;
   preselectedCustomerId?: string | null;
   onReceiptCreated?: (receiptId: string) => void;
+  onOrderQueued?: (orderNumber: string) => void;
 }
 
 export function SetuApplicationsPanel({
@@ -55,11 +61,16 @@ export function SetuApplicationsPanel({
   shopName,
   preselectedCustomerId,
   onReceiptCreated,
+  onOrderQueued,
 }: SetuApplicationsPanelProps) {
   const [statusFilter, setStatusFilter] = useState<SetuApplicationStatus | "ALL">("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(Boolean(preselectedCustomerId));
+  const [showPackageModal, setShowPackageModal] = useState(false);
+  const [selectedBatchIds, setSelectedBatchIds] = useState<Set<string>>(() => new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchStatusMsg, setBatchStatusMsg] = useState("");
   const [actionError, setActionError] = useState("");
 
   // Create form state
@@ -99,6 +110,11 @@ export function SetuApplicationsPanel({
   const transitionMutation = useTransitionApplicationStatusMutation(shopId);
   const createReceiptMutation = useCreateReceiptMutation(shopId);
   const uploadVaultMutation = useUploadVaultDocumentMutation(shopId);
+  const logNotificationMutation = useLogNotificationMutation(shopId);
+  const { data: notificationLogs = [] } = useSetuNotificationLogsQuery(
+    shopId,
+    selectedAppId || undefined
+  );
 
   const activeServices = useMemo(
     () => services.filter((s) => s.active),
@@ -291,6 +307,71 @@ export function SetuApplicationsPanel({
     }
   };
 
+  const toggleBatchSelect = (appId: string) => {
+    setSelectedBatchIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(appId)) next.delete(appId);
+      else next.add(appId);
+      return next;
+    });
+  };
+
+  const handleBulkPrint = async (mode: "ZIP" | "SEND_TO_QUEUE") => {
+    if (selectedBatchIds.size === 0) return;
+    setActionError("");
+    setBatchStatusMsg("");
+    setBatchBusy(true);
+    try {
+      const res = await fetch("/api/setu/applications/batch-print", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shopId,
+          applicationIds: Array.from(selectedBatchIds),
+          paperSize: "A4",
+          includeCoverSheet: true,
+          mode,
+        }),
+      });
+      if (mode === "ZIP") {
+        if (!res.ok) {
+          const j = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(j.error || "Failed to generate batch ZIP");
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `Setu_Batch_Packages_${new Date().toISOString().slice(0, 10)}.zip`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setBatchStatusMsg(`Downloaded batch ZIP for ${selectedBatchIds.size} application(s).`);
+      } else {
+        const j = (await res.json()) as {
+          success?: boolean;
+          error?: string;
+          enqueuedOrders?: Array<{ orderNumber: string }>;
+          failed?: Array<{ applicationId: string; error: string }>;
+        };
+        if (!res.ok || !j.success) {
+          throw new Error(j.error || "Failed to send batch to Print Queue");
+        }
+        const okCount = j.enqueuedOrders?.length || 0;
+        setBatchStatusMsg(
+          `Enqueued ${okCount} application package(s) into Print Queue${j.failed?.length ? ` (${j.failed.length} skipped)` : ""}.`
+        );
+        if (okCount > 0 && j.enqueuedOrders?.[0]) {
+          onOrderQueued?.(j.enqueuedOrders[0].orderNumber);
+        }
+      }
+      setSelectedBatchIds(new Set());
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Batch operation failed");
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       {/* Header */}
@@ -361,6 +442,29 @@ export function SetuApplicationsPanel({
         />
       )}
 
+      {batchStatusMsg && (
+        <div style={{ padding: "11px 14px", borderRadius: 12, background: "#ecfdf5", border: "1px solid #a7f3d0", color: "#047857", fontSize: 13, fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
+          <CheckCircle2 size={16} />
+          <span>{batchStatusMsg}</span>
+        </div>
+      )}
+
+      {selectedBatchIds.size > 0 && (
+        <div className="pf-card" style={{ padding: "10px 14px", background: "#eef2ff", border: "1px solid #c7d2fe", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 13, fontWeight: 800, color: "#3730a3" }}>
+            {selectedBatchIds.size} application(s) selected for bulk printing
+          </span>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button type="button" disabled={batchBusy} onClick={() => void handleBulkPrint("ZIP")} className="pf-btn pf-btn-secondary pf-btn-sm">
+              <Archive size={14} /> {batchBusy ? "Building..." : "Download Packages ZIP"}
+            </button>
+            <button type="button" disabled={batchBusy} onClick={() => void handleBulkPrint("SEND_TO_QUEUE")} className="pf-btn pf-btn-primary pf-btn-sm">
+              <Printer size={14} /> {batchBusy ? "Queueing..." : "Bulk Send to Print Queue"}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* List + Inspector */}
       <div
         style={{
@@ -408,18 +512,28 @@ export function SetuApplicationsPanel({
                       gap: 12,
                     }}
                   >
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                        <span style={{ fontSize: 12, fontWeight: 800, color: "#4338ca" }}>
-                          {app.applicationNumber}
-                        </span>
-                        <span style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
-                          {app.serviceName}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 12.5, color: "#64748b", marginTop: 3 }}>
-                        {app.customerName} ({app.customerPhone})
-                        {app.portalReferenceNumber ? ` • Ref: ${app.portalReferenceNumber}` : ""}
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                      <input
+                        type="checkbox"
+                        checked={selectedBatchIds.has(app.id)}
+                        onChange={() => toggleBatchSelect(app.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        title="Select for batch package printing"
+                        style={{ flexShrink: 0 }}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <span style={{ fontSize: 12, fontWeight: 800, color: "#4338ca" }}>
+                            {app.applicationNumber}
+                          </span>
+                          <span style={{ fontSize: 14, fontWeight: 700, color: "#0f172a" }}>
+                            {app.serviceName}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 12.5, color: "#64748b", marginTop: 3 }}>
+                          {app.customerName} ({app.customerPhone})
+                          {app.portalReferenceNumber ? ` • Ref: ${app.portalReferenceNumber}` : ""}
+                        </div>
                       </div>
                     </div>
 
@@ -492,21 +606,31 @@ export function SetuApplicationsPanel({
                   {formatCurrency(detailApp.balanceDue)}
                 </strong>
               </div>
-              {!detailApp.receiptId ? (
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <button
                   type="button"
-                  onClick={() => void handleGenerateReceipt()}
-                  disabled={createReceiptMutation.isPending}
-                  className="pf-btn pf-btn-primary"
+                  onClick={() => setShowPackageModal(true)}
+                  className="pf-btn pf-btn-secondary"
                   style={{ fontSize: 12, padding: "6px 12px" }}
                 >
-                  <IndianRupee size={13} /> {createReceiptMutation.isPending ? "Creating..." : "Generate Receipt"}
+                  <Printer size={13} /> Package &amp; Print
                 </button>
-              ) : (
-                <span style={{ fontSize: 11.5, fontWeight: 700, color: "#047857", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                  <CheckCircle2 size={14} /> Receipt Linked
-                </span>
-              )}
+                {!detailApp.receiptId ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateReceipt()}
+                    disabled={createReceiptMutation.isPending}
+                    className="pf-btn pf-btn-primary"
+                    style={{ fontSize: 12, padding: "6px 12px" }}
+                  >
+                    <IndianRupee size={13} /> {createReceiptMutation.isPending ? "Creating..." : "Generate Receipt"}
+                  </button>
+                ) : (
+                  <span style={{ fontSize: 11.5, fontWeight: 700, color: "#047857", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                    <CheckCircle2 size={14} /> Receipt Linked
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Portal Reference Number */}
@@ -720,6 +844,18 @@ export function SetuApplicationsPanel({
                       portalRef: detailApp.portalReferenceNumber,
                       balanceDue: detailApp.balanceDue,
                     })}
+                    onClick={() => {
+                      logNotificationMutation.mutate({
+                        shopId,
+                        customerId: detailApp.customerId,
+                        customerName: detailApp.customerName,
+                        phone: detailApp.customerPhone,
+                        applicationId: detailApp.id,
+                        applicationNumber: detailApp.applicationNumber,
+                        template: tpl.key,
+                        messagePreview: `WhatsApp ${tpl.label} update for ${detailApp.serviceName} (${detailApp.applicationNumber})`,
+                      });
+                    }}
                     target="_blank"
                     rel="noreferrer"
                     style={{
@@ -740,6 +876,15 @@ export function SetuApplicationsPanel({
                   </a>
                 ))}
               </div>
+              {notificationLogs.length > 0 && (
+                <div style={{ marginTop: 8, padding: "8px 10px", borderRadius: 8, background: "#f8fafc", border: "1px solid #e2e8f0", fontSize: 11.5, color: "#475569" }}>
+                  <strong>Outreach Log:</strong>{" "}
+                  {notificationLogs
+                    .slice(0, 3)
+                    .map((n) => `${n.template} (${new Date(n.createdAt).toLocaleDateString()})`)
+                    .join(" • ")}
+                </div>
+              )}
             </div>
 
             {/* Immutable Status Timeline */}
@@ -918,6 +1063,19 @@ export function SetuApplicationsPanel({
             </div>
           </form>
         </SetuModal>
+      )}
+
+      {showPackageModal && detailApp && (
+        <SetuPackageGeneratorModal
+          shopId={shopId}
+          application={detailApp}
+          vaultDocs={customerVaultDocs}
+          onClose={() => setShowPackageModal(false)}
+          onOrderQueued={(orderNumber) => {
+            setBatchStatusMsg(`Application Package sent to Print Queue as Order #${orderNumber}`);
+            onOrderQueued?.(orderNumber);
+          }}
+        />
       )}
     </div>
   );

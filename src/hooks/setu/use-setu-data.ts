@@ -2,13 +2,17 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
+  SetuAnalyticsReport,
   SetuApplication,
   SetuApplicationStatus,
   SetuApplicationStatusHistoryItem,
   SetuCustomer,
   SetuExpense,
   SetuGovService,
+  SetuNotificationLog,
   SetuReceipt,
+  SetuReportRange,
+  SetuToken,
   SetuTransaction,
   SetuVaultDocument,
   VaultDocumentCategory,
@@ -23,7 +27,10 @@ import type {
   ExpenseCreateInput,
   GovServiceInput,
   GovServiceUpdateInput,
+  NotificationLogCreateInput,
   ReceiptCreateInput,
+  TokenActionInput,
+  TokenIssueInput,
 } from "@/lib/validation/setu";
 
 async function parseApiJson<T>(res: Response, fallbackMsg: string): Promise<T> {
@@ -46,6 +53,9 @@ export const setuKeys = {
   vault: (shopId: string) => ["setu", shopId, "vault"] as const,
   billing: (shopId: string) => ["setu", shopId, "billing"] as const,
   expenses: (shopId: string) => ["setu", shopId, "expenses"] as const,
+  tokens: (shopId: string) => ["setu", shopId, "tokens"] as const,
+  notifications: (shopId: string) => ["setu", shopId, "notifications"] as const,
+  reports: (shopId: string, range: SetuReportRange) => ["setu", shopId, "reports", range] as const,
 };
 
 // ── Customers ──
@@ -519,6 +529,130 @@ export function useDeleteExpenseMutation(shopId: string) {
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: setuKeys.expenses(shopId) });
+    },
+  });
+}
+
+// ── Tokens & Queue ──
+
+export function useSetuTokensQuery(shopId: string) {
+  return useQuery({
+    queryKey: setuKeys.tokens(shopId),
+    enabled: Boolean(shopId),
+    refetchInterval: 10000,
+    queryFn: async () => {
+      const qs = new URLSearchParams({ shopId });
+      const res = await fetch(`/api/setu/tokens?${qs.toString()}`, {
+        cache: "no-store",
+      });
+      const data = await parseApiJson<{ dateKey: string; tokens: SetuToken[] }>(
+        res,
+        "Failed to load token queue"
+      );
+      return data;
+    },
+  });
+}
+
+export function useIssueTokenMutation(shopId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: TokenIssueInput) => {
+      const res = await fetch("/api/setu/tokens", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      const data = await parseApiJson<{ token: SetuToken }>(res, "Failed to issue token");
+      return data.token;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: setuKeys.tokens(shopId) });
+    },
+  });
+}
+
+export function useTokenActionMutation(shopId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: TokenActionInput) => {
+      const res = await fetch("/api/setu/tokens", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      return parseApiJson<{
+        token?: SetuToken;
+        calledToken?: SetuToken | null;
+      }>(res, "Failed to update token");
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: setuKeys.tokens(shopId) });
+    },
+  });
+}
+
+// ── Notifications Log ──
+
+export function useSetuNotificationLogsQuery(shopId: string, applicationId?: string) {
+  return useQuery({
+    queryKey: [...setuKeys.notifications(shopId), applicationId || ""],
+    enabled: Boolean(shopId),
+    queryFn: async () => {
+      const qs = new URLSearchParams({ shopId });
+      if (applicationId) qs.set("applicationId", applicationId);
+      const res = await fetch(`/api/setu/notifications?${qs.toString()}`, {
+        cache: "no-store",
+      });
+      const data = await parseApiJson<{ logs: SetuNotificationLog[] }>(
+        res,
+        "Failed to load notification history"
+      );
+      return data.logs || [];
+    },
+  });
+}
+
+export function useLogNotificationMutation(shopId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: NotificationLogCreateInput) => {
+      const res = await fetch("/api/setu/notifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      const data = await parseApiJson<{ log: SetuNotificationLog }>(
+        res,
+        "Failed to save notification log"
+      );
+      return data.log;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: setuKeys.notifications(shopId) });
+    },
+  });
+}
+
+// ── Reports & Analytics ──
+
+export function useSetuReportQuery(shopId: string, range: SetuReportRange) {
+  return useQuery({
+    queryKey: setuKeys.reports(shopId, range),
+    enabled: Boolean(shopId),
+    queryFn: async () => {
+      const qs = new URLSearchParams({ shopId, range });
+      const res = await fetch(`/api/setu/reports?${qs.toString()}`, {
+        cache: "no-store",
+      });
+      return parseApiJson<{
+        report: SetuAnalyticsReport;
+        exportRows: {
+          applications: SetuApplication[];
+          receipts: SetuReceipt[];
+          expenses: SetuExpense[];
+        };
+      }>(res, "Failed to load Setu reports");
     },
   });
 }
