@@ -30,3 +30,11 @@ All new/hardened endpoints attach an `x-request-id` header and return a structur
 ### `POST /api/internal/jobs/maintenance?job=EXPIRED_DOCUMENT_CLEANUP|EXPIRY_REMINDER_SCAN`
 - Requires `Authorization: Bearer <CRON_SECRET>` verified via constant-time comparison.
 - Executes idempotent Firestore-locked maintenance jobs (`backgroundJobs/{jobKey}`).
+
+## Phase 3 Core Setu Endpoints (All Enforced by `runWithTenantGuard`)
+
+- `GET/POST/PATCH/DELETE /api/setu/customers`: Multi-tenant customer directory (deduplicates phone per shop, masks Aadhaar to last 4 digits, blocks delete if active applications exist).
+- `GET/POST/PATCH /api/setu/services`: Shop-scoped Government Service Catalog + `action: "SEED_DEFAULTS"` (11 standard Indian Setu categories).
+- `GET/POST/PATCH /api/setu/applications` & `POST /api/setu/applications/status`: Citizen application lifecycle, document checklists, portal reference numbers, immutable `applicationStatusHistory`, and server-validated 9-state transitions.
+- `GET/POST/DELETE /api/setu/vault` & `GET /api/setu/vault/[docId]/view`: Multipart document upload with explicit consent + binary magic-byte validation (`<= 15 MB`), private Firebase Admin Storage streaming (`Cache-Control: private, no-store`), audit logs, and consent withdrawal deletion.
+- `GET/POST /api/setu/billing`, `POST /api/setu/billing/transactions`, & `GET/POST/DELETE /api/setu/expenses`: Transactional per-shop `RCP-{YYYY}-{seq}` receipts separating government fees vs shop net revenue, idempotent cash/UPI payment & refund ledger, and shop daily expenses.

@@ -6,8 +6,14 @@ import {
   LayoutDashboard, Printer, Layers, BarChart3,
   Settings, Bell, LogOut, User, Store, Menu, X,
   ShieldCheck, AlertTriangle, Lock, ShieldAlert,
-  Sparkles, CheckCircle2, WifiOff
+  Sparkles, CheckCircle2, WifiOff, Users, Landmark,
+  FileCheck2, FolderLock, Wallet
 } from "lucide-react";
+import { SetuCustomersPanel } from "@/components/setu/setu-customers-panel";
+import { SetuGovServicesPanel } from "@/components/setu/setu-gov-services-panel";
+import { SetuApplicationsPanel } from "@/components/setu/setu-applications-panel";
+import { SetuVaultPanel } from "@/components/setu/setu-vault-panel";
+import { SetuBillingPanel } from "@/components/setu/setu-billing-panel";
 import { useAuth } from "@/contexts/auth-context";
 import { useNetworkStatus } from "@/hooks/use-network-status";
 import { useOrderStore } from "@/contexts/order-store-context";
@@ -27,13 +33,25 @@ import { getDaysRemaining } from "@/lib/subscription";
 import type { PrintCenter } from "@/lib/types";
 import { OwnerPickupScreen } from "./pickup/owner-pickup-screen";
 
-type OwnerTab = "dashboard" | "queue" | "pickup" | "services" | "analytics" | "settings";
+type OwnerTab =
+  | "dashboard"
+  | "queue"
+  | "pickup"
+  | "setu_apps"
+  | "setu_customers"
+  | "setu_services"
+  | "setu_vault"
+  | "setu_billing"
+  | "services"
+  | "analytics"
+  | "settings";
 type SettingsSubtab = "profile" | "security" | "shop" | "staff" | "ordering" | "messaging" | "appearance" | "data" | "support";
 
 export function OwnerApp() {
   const isOnline = useNetworkStatus();
   const [activeTab, setActiveTab] = useState<OwnerTab>("dashboard");
   const [settingsSubtab, setSettingsSubtab] = useState<SettingsSubtab>("profile");
+  const [setuTargetCustomerId, setSetuTargetCustomerId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [inspectingOrderId, setInspectingOrderId] = useState<string | null>(null);
@@ -133,6 +151,7 @@ export function OwnerApp() {
 
   const unreadNotifs = user ? getUnreadCount(user.id, user.role) : 0;
   const inspectingOrder = inspectingOrderId ? getOrderById(inspectingOrderId) : undefined;
+  const activeShopId = user?.printCenterId || getShopForUser(user)?.id || "center_001";
 
   const renderContent = () => {
     switch (activeTab) {
@@ -142,6 +161,76 @@ export function OwnerApp() {
         return <OwnerQueue />;
       case "pickup":
         return <OwnerPickupScreen />;
+      case "setu_apps":
+        return (
+          <SectionErrorBoundary
+            sectionName="Setu Applications"
+            resetLabel="Back to Overview"
+            onResetAction={() => setActiveTab("dashboard")}
+          >
+            <SetuApplicationsPanel
+              key={setuTargetCustomerId || "apps_all"}
+              shopId={activeShopId}
+              shopName={shopName}
+              preselectedCustomerId={setuTargetCustomerId}
+              onReceiptCreated={() => setActiveTab("setu_billing")}
+            />
+          </SectionErrorBoundary>
+        );
+      case "setu_customers":
+        return (
+          <SectionErrorBoundary
+            sectionName="Customer Directory"
+            resetLabel="Back to Overview"
+            onResetAction={() => setActiveTab("dashboard")}
+          >
+            <SetuCustomersPanel
+              shopId={activeShopId}
+              onStartApplication={(custId) => {
+                setSetuTargetCustomerId(custId);
+                setActiveTab("setu_apps");
+              }}
+              onOpenVaultForCustomer={(custId) => {
+                setSetuTargetCustomerId(custId);
+                setActiveTab("setu_vault");
+              }}
+            />
+          </SectionErrorBoundary>
+        );
+      case "setu_services":
+        return (
+          <SectionErrorBoundary
+            sectionName="Government Service Catalog"
+            resetLabel="Back to Overview"
+            onResetAction={() => setActiveTab("dashboard")}
+          >
+            <SetuGovServicesPanel shopId={activeShopId} />
+          </SectionErrorBoundary>
+        );
+      case "setu_vault":
+        return (
+          <SectionErrorBoundary
+            sectionName="Citizen Document Vault"
+            resetLabel="Back to Overview"
+            onResetAction={() => setActiveTab("dashboard")}
+          >
+            <SetuVaultPanel
+              key={setuTargetCustomerId || "vault_all"}
+              shopId={activeShopId}
+              preselectedCustomerId={setuTargetCustomerId}
+            />
+          </SectionErrorBoundary>
+        );
+      case "setu_billing":
+        return (
+          <SectionErrorBoundary
+            sectionName="Setu Billing & Ledger"
+            resetLabel="Back to Overview"
+            onResetAction={() => setActiveTab("dashboard")}
+          >
+            <SetuBillingPanel shopId={activeShopId} shopName={shopName} />
+          </SectionErrorBoundary>
+        );
       case "services":
         return <OwnerServices />;
       case "analytics":
@@ -163,6 +252,11 @@ export function OwnerApp() {
     { id: "dashboard" as const, label: "Overview", icon: LayoutDashboard, group: "operations" as const },
     { id: "queue" as const, label: "Print Queue", icon: Printer, badge: activeQueueCount, group: "operations" as const },
     { id: "pickup" as const, label: "Counter Pickup", icon: CheckCircle2, badge: readyPickupCount, group: "operations" as const },
+    { id: "setu_apps" as const, label: "Applications", icon: FileCheck2, group: "setu" as const },
+    { id: "setu_customers" as const, label: "Customers", icon: Users, group: "setu" as const },
+    { id: "setu_services" as const, label: "Gov Catalog", icon: Landmark, group: "setu" as const },
+    { id: "setu_vault" as const, label: "Doc Vault", icon: FolderLock, group: "setu" as const },
+    { id: "setu_billing" as const, label: "Billing & Cash", icon: Wallet, group: "setu" as const },
     { id: "services" as const, label: "Services & Rates", icon: Layers, group: "manage" as const },
     { id: "analytics" as const, label: "Analytics", icon: BarChart3, group: "manage" as const },
     { id: "settings" as const, label: "Settings", icon: Settings, group: "manage" as const },
@@ -351,6 +445,17 @@ export function OwnerApp() {
         <nav style={{ padding: "18px 0", flex: 1, display: "flex", flexDirection: "column" }}>
           <div className="pf-sidebar-section-label">Operations</div>
           {navItems.filter((item) => item.group === "operations").map(renderSidebarButton)}
+
+          <div
+            style={{
+              marginTop: 14,
+              paddingTop: 14,
+              borderTop: "1px dashed rgba(203, 213, 225, 0.75)",
+            }}
+          >
+            <div className="pf-sidebar-section-label">Setu Kendra</div>
+            {navItems.filter((item) => item.group === "setu").map(renderSidebarButton)}
+          </div>
 
           <div
             style={{

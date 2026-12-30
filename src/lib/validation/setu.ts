@@ -218,7 +218,7 @@ export const expenseCreateSchema = z.object({
 
 export const billingPaymentSchema = z.object({
   shopId: z.string().trim().min(2).max(120),
-  receiptId: z.string().trim().min(2).max(160),
+  receiptId: z.string().trim().min(2).max(160).optional(),
   idempotencyKey: z.string().trim().min(8).max(128),
   customerId: z.string().trim().min(2).max(160),
   applicationId: z.string().trim().max(160).optional(),

@@ -10,19 +10,50 @@ function formatPrivateKey(key?: string): string | undefined {
   return formatted;
 }
 
+function resolveServiceAccountConfig(): {
+  projectId?: string;
+  clientEmail?: string;
+  privateKey?: string;
+} {
+  const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (rawJson) {
+    try {
+      const cleaned = rawJson.replace(/^['"]|['"]$/g, "");
+      const parsed = JSON.parse(cleaned) as {
+        project_id?: string;
+        client_email?: string;
+        private_key?: string;
+      };
+      if (parsed.project_id && parsed.client_email && parsed.private_key) {
+        return {
+          projectId: parsed.project_id,
+          clientEmail: parsed.client_email,
+          privateKey: formatPrivateKey(parsed.private_key),
+        };
+      }
+    } catch {
+      // Ignore malformed JSON and fall back to individual env variables
+    }
+  }
+
+  return {
+    projectId: process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+    clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+    privateKey: formatPrivateKey(process.env.FIREBASE_PRIVATE_KEY),
+  };
+}
+
 let adminApp: App | null = null;
 let adminDb: Firestore | null = null;
 let adminAuth: Auth | null = null;
 let adminStorage: Storage | null = null;
 
-const projectId = process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-const rawPrivateKey = process.env.FIREBASE_PRIVATE_KEY;
-const privateKey = formatPrivateKey(rawPrivateKey);
+const { projectId, clientEmail, privateKey } = resolveServiceAccountConfig();
 
 const isConfigured = Boolean(
   projectId &&
   clientEmail &&
+  !clientEmail.startsWith("demo@") &&
   privateKey &&
   privateKey.includes("BEGIN PRIVATE KEY")
 );
