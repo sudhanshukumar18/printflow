@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { getAdminDb } from "../firebase-admin";
+import { queryShopCollectionWithFallback } from "./firestore-query";
 import {
   ConflictError,
   NotFoundError,
@@ -23,23 +24,30 @@ export async function listShopCustomers(params: {
   if (!db) throw new ServiceUnavailableError("Database service unavailable");
 
   const cap = Math.min(Math.max(params.limit ?? 60, 1), 100);
-  const snap = await db
-    .collection("customers")
-    .where("shopId", "==", params.shopId)
-    .where("isDeleted", "==", false)
-    .orderBy("updatedAt", "desc")
-    .limit(cap)
-    .get();
-
-  let customers = snap.docs.map((d) => ({ ...(d.data() as SetuCustomer), id: d.id }));
+  let customers = await queryShopCollectionWithFallback<SetuCustomer>({
+    db,
+    collectionName: "customers",
+    shopId: params.shopId,
+    limit: cap,
+    fallbackLimit: Math.max(cap * 3, 250),
+    indexedQuery: () =>
+      db
+        .collection("customers")
+        .where("shopId", "==", params.shopId)
+        .where("isDeleted", "==", false)
+        .orderBy("updatedAt", "desc")
+        .limit(cap),
+    fallbackFilter: (c) => c.isDeleted !== true,
+    fallbackSort: (a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""),
+  });
 
   if (params.search && params.search.trim()) {
     const q = params.search.trim().toLowerCase();
     const digitsQ = q.replace(/\D/g, "");
     customers = customers.filter(
       (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.phoneNormalized.includes(digitsQ || q) ||
+        (c.name || "").toLowerCase().includes(q) ||
+        (c.phoneNormalized || c.phone || "").includes(digitsQ || q) ||
         (c.aadhaarLast4 && c.aadhaarLast4.includes(q)) ||
         (c.address && c.address.toLowerCase().includes(q))
     );
@@ -77,17 +85,22 @@ export async function createShopCustomer(params: {
   const phoneNormalized = normalizeIndianPhone(params.input.phone);
 
   // Prevent duplicate active customer profiles per mobile number inside the same shop
-  const existingSnap = await db
-    .collection("customers")
-    .where("shopId", "==", params.shopId)
-    .where("phoneNormalized", "==", phoneNormalized)
-    .limit(5)
-    .get();
-
-  const activeMatch = existingSnap.docs.find((d) => {
-    const data = d.data() as { isDeleted?: boolean };
-    return data.isDeleted !== true;
+  const existingMatches = await queryShopCollectionWithFallback<SetuCustomer>({
+    db,
+    collectionName: "customers",
+    shopId: params.shopId,
+    limit: 5,
+    fallbackLimit: 300,
+    indexedQuery: () =>
+      db
+        .collection("customers")
+        .where("shopId", "==", params.shopId)
+        .where("phoneNormalized", "==", phoneNormalized)
+        .limit(5),
+    fallbackFilter: (c) => c.phoneNormalized === phoneNormalized,
   });
+
+  const activeMatch = existingMatches.find((c) => c.isDeleted !== true);
 
   if (activeMatch) {
     throw new ConflictError(
@@ -136,15 +149,21 @@ export async function updateShopCustomer(params: {
   if (params.input.phone) {
     const nextNorm = normalizeIndianPhone(params.input.phone);
     if (nextNorm !== existing.phoneNormalized) {
-      const dupSnap = await db
-        .collection("customers")
-        .where("shopId", "==", params.shopId)
-        .where("phoneNormalized", "==", nextNorm)
-        .limit(5)
-        .get();
-      const dup = dupSnap.docs.find(
-        (d) => d.id !== existing.id && (d.data() as { isDeleted?: boolean }).isDeleted !== true
-      );
+      const dupMatches = await queryShopCollectionWithFallback<SetuCustomer>({
+        db,
+        collectionName: "customers",
+        shopId: params.shopId,
+        limit: 5,
+        fallbackLimit: 300,
+        indexedQuery: () =>
+          db
+            .collection("customers")
+            .where("shopId", "==", params.shopId)
+            .where("phoneNormalized", "==", nextNorm)
+            .limit(5),
+        fallbackFilter: (c) => c.phoneNormalized === nextNorm,
+      });
+      const dup = dupMatches.find((c) => c.id !== existing.id && c.isDeleted !== true);
       if (dup) {
         throw new ConflictError(`Another customer already uses mobile number ${nextNorm}`);
       }
@@ -196,15 +215,23 @@ export async function softDeleteShopCustomer(params: {
   const existing = await getCustomerById(params.shopId, params.customerId);
 
   // Safeguard: block deletion if non-terminal government applications are still active
-  const appsSnap = await db
-    .collection("applications")
-    .where("shopId", "==", params.shopId)
-    .where("customerId", "==", existing.id)
-    .limit(20)
-    .get();
+  const apps = await queryShopCollectionWithFallback<{ id: string; customerId?: string; status?: string }>({
+    db,
+    collectionName: "applications",
+    shopId: params.shopId,
+    limit: 50,
+    fallbackLimit: 300,
+    indexedQuery: () =>
+      db
+        .collection("applications")
+        .where("shopId", "==", params.shopId)
+        .where("customerId", "==", existing.id)
+        .limit(20),
+    fallbackFilter: (a) => a.customerId === existing.id,
+  });
 
-  const activeCount = appsSnap.docs.filter((d) =>
-    ACTIVE_APP_STATUSES.includes((d.data() as { status?: string }).status || "")
+  const activeCount = apps.filter((a) =>
+    ACTIVE_APP_STATUSES.includes(a.status || "")
   ).length;
 
   if (!canSafelyDeleteCustomer(activeCount)) {

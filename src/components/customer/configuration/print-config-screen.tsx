@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useRef } from "react";
+import dynamic from "next/dynamic";
 import {
   ArrowLeft, ArrowRight, Minus, Plus, Check, Clock,
   BookOpen, FileText, Briefcase, User, ShoppingCart,
@@ -8,7 +9,6 @@ import {
   Sparkles, Palette, Printer, Layers, Pencil,
 } from "lucide-react";
 import { useOrderStore } from "@/contexts/order-store-context";
-import { DocumentEditor } from "@/components/editor/document-editor";
 import {
   saveEditorDraftToIDB,
   toExactArrayBuffer,
@@ -22,7 +22,15 @@ import { DEMO_PRICING_RULES, DEMO_SERVICES } from "@/lib/mock-data";
 import { getShopFromDB } from "@/lib/db-service";
 import { uploadDocumentToStorage } from "@/lib/storage-service";
 import { getShopById } from "@/lib/multi-shop";
-import { UpiCheckoutModal } from "../checkout/upi-checkout-modal";
+
+const DocumentEditor = dynamic(
+  () => import("@/components/editor/document-editor").then((m) => m.DocumentEditor),
+  { ssr: false }
+);
+const UpiCheckoutModal = dynamic(
+  () => import("../checkout/upi-checkout-modal").then((m) => m.UpiCheckoutModal),
+  { ssr: false }
+);
 import type { PaperSize, ColorMode, Sides, Orientation, ServiceType, OrderItemService, PrintPreset, PaymentGatewayProvider, PaymentGatewaySettings, OrderFile, PrintCenter } from "@/lib/types";
 import {
   PAPER_SIZE_LABELS,

@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { getAdminDb } from "../firebase-admin";
+import { queryShopCollectionWithFallback } from "../repositories/firestore-query";
 import { ServiceUnavailableError } from "../errors/app-error";
 import type { SetuNotificationLog } from "@/lib/types/setu";
 import type { NotificationLogCreateInput } from "@/lib/validation/setu";
@@ -13,17 +14,20 @@ export async function listShopNotificationLogs(params: {
   if (!db) throw new ServiceUnavailableError("Database service unavailable");
 
   const cap = Math.min(Math.max(params.limit ?? 50, 1), 100);
-  const snap = await db
-    .collection("notificationLogs")
-    .where("shopId", "==", params.shopId)
-    .orderBy("createdAt", "desc")
-    .limit(cap)
-    .get();
-
-  let list = snap.docs.map((d) => ({
-    ...(d.data() as SetuNotificationLog),
-    id: d.id,
-  }));
+  let list = await queryShopCollectionWithFallback<SetuNotificationLog>({
+    db,
+    collectionName: "notificationLogs",
+    shopId: params.shopId,
+    limit: cap,
+    fallbackLimit: Math.max(cap * 3, 250),
+    indexedQuery: () =>
+      db
+        .collection("notificationLogs")
+        .where("shopId", "==", params.shopId)
+        .orderBy("createdAt", "desc")
+        .limit(cap),
+    fallbackSort: (a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""),
+  });
 
   if (params.applicationId) {
     list = list.filter((n) => n.applicationId === params.applicationId);

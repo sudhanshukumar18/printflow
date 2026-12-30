@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   ArrowLeft, Check, Loader2, Circle, Clock, CheckCircle2,
   MessageSquare, ShieldAlert, Lock, Pencil,
@@ -18,8 +19,15 @@ import {
   loadShopPostAcceptEditSettingClient,
   resolveCustomerOrderEditPermission,
 } from "@/lib/editor-client";
-import { DocumentEditor } from "@/components/editor/document-editor";
-import { CustomerIssuePanel } from "./customer-issue-panel";
+
+const DocumentEditor = dynamic(
+  () => import("@/components/editor/document-editor").then((m) => m.DocumentEditor),
+  { ssr: false }
+);
+const CustomerIssuePanel = dynamic(
+  () => import("./customer-issue-panel").then((m) => m.CustomerIssuePanel),
+  { ssr: false }
+);
 import { getShopById } from "@/lib/multi-shop";
 import { getShopFromDB } from "@/lib/db-service";
 import {

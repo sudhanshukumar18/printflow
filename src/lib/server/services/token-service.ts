@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { getAdminDb } from "../firebase-admin";
+import { queryShopCollectionWithFallback } from "../repositories/firestore-query";
 import {
   ConflictError,
   NotFoundError,
@@ -45,15 +46,23 @@ export async function listTokensForDay(params: {
   if (!db) throw new ServiceUnavailableError("Database service unavailable");
 
   const dateKey = params.dateKey || getIstDateKey();
-  const snap = await db
-    .collection("tokens")
-    .where("shopId", "==", params.shopId)
-    .where("dateKey", "==", dateKey)
-    .orderBy("tokenNumber", "asc")
-    .limit(150)
-    .get();
+  const tokens = await queryShopCollectionWithFallback<SetuToken>({
+    db,
+    collectionName: "tokens",
+    shopId: params.shopId,
+    limit: 150,
+    fallbackLimit: 300,
+    indexedQuery: () =>
+      db
+        .collection("tokens")
+        .where("shopId", "==", params.shopId)
+        .where("dateKey", "==", dateKey)
+        .orderBy("tokenNumber", "asc")
+        .limit(150),
+    fallbackFilter: (t) => t.dateKey === dateKey,
+    fallbackSort: (a, b) => a.tokenNumber - b.tokenNumber,
+  });
 
-  const tokens = snap.docs.map((d) => ({ ...(d.data() as SetuToken), id: d.id }));
   return sortTokensForDesk(tokens);
 }
 
@@ -71,18 +80,27 @@ export async function issueSetuToken(params: {
   const now = new Date().toISOString();
 
   // Check current waiting length for wait-time estimate
-  const waitingSnap = await db
-    .collection("tokens")
-    .where("shopId", "==", params.shopId)
-    .where("dateKey", "==", dateKey)
-    .where("status", "==", "WAITING")
-    .orderBy("tokenNumber", "asc")
-    .limit(60)
-    .get();
+  const waitingList = await queryShopCollectionWithFallback<SetuToken>({
+    db,
+    collectionName: "tokens",
+    shopId: params.shopId,
+    limit: 60,
+    fallbackLimit: 250,
+    indexedQuery: () =>
+      db
+        .collection("tokens")
+        .where("shopId", "==", params.shopId)
+        .where("dateKey", "==", dateKey)
+        .where("status", "==", "WAITING")
+        .orderBy("tokenNumber", "asc")
+        .limit(60),
+    fallbackFilter: (t) => t.dateKey === dateKey && t.status === "WAITING",
+    fallbackSort: (a, b) => a.tokenNumber - b.tokenNumber,
+  });
 
   const estimatedWaitMins = params.input.priority
-    ? Math.max(2, Math.min(10, waitingSnap.size * 2))
-    : Math.max(5, (waitingSnap.size + 1) * 5);
+    ? Math.max(2, Math.min(10, waitingList.length * 2))
+    : Math.max(5, (waitingList.length + 1) * 5);
 
   return await db.runTransaction(async (tx) => {
     const snap = await tx.get(counterRef);

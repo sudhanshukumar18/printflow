@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
+import dynamic from "next/dynamic";
 import {
   Search, Printer, CheckCircle2, Clock, Eye,
   Check, XCircle, FileText, Banknote, ShieldCheck, Phone,
@@ -9,13 +10,13 @@ import {
 import { useOrderStore } from "@/contexts/order-store-context";
 import { useSubscription } from "@/hooks/use-subscription";
 import { formatCurrency, formatRelativeTime } from "@/lib/utils";
-import {
-  prepareBatchOrdersPrintZip,
-  downloadGeneratedBlob,
-} from "@/lib/smart-print-client";
 import type { OrderStatus, PrintOrder } from "@/lib/types";
 import { ORDER_STATUS_LABELS, ORDER_STATUS_TRANSITIONS } from "@/lib/types";
-import { OrderInspectModal } from "./order-inspect-modal";
+
+const OrderInspectModal = dynamic(
+  () => import("./order-inspect-modal").then((m) => m.OrderInspectModal),
+  { ssr: false }
+);
 
 type QueueTab = "ALL" | "ORDER_RECEIVED" | "ACCEPTED" | "PRINTING" | "READY" | "COMPLETED";
 
@@ -272,6 +273,9 @@ export function OwnerQueue() {
     setBatchZipProgress(`0/${targetOrders.length}`);
 
     try {
+      const { prepareBatchOrdersPrintZip, downloadGeneratedBlob } = await import(
+        "@/lib/smart-print-client"
+      );
       const zipRes = await prepareBatchOrdersPrintZip({
         orders: targetOrders,
         getOrderItems,

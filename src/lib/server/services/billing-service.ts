@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { getAdminDb } from "../firebase-admin";
+import { queryShopCollectionWithFallback } from "../repositories/firestore-query";
 import {
   NotFoundError,
   ServiceUnavailableError,
@@ -32,14 +33,21 @@ export async function listShopReceipts(params: {
   if (!db) throw new ServiceUnavailableError("Database service unavailable");
 
   const cap = Math.min(Math.max(params.limit ?? 60, 1), 100);
-  const snap = await db
-    .collection("receipts")
-    .where("shopId", "==", params.shopId)
-    .orderBy("createdAt", "desc")
-    .limit(cap)
-    .get();
+  let list = await queryShopCollectionWithFallback<SetuReceipt>({
+    db,
+    collectionName: "receipts",
+    shopId: params.shopId,
+    limit: cap,
+    fallbackLimit: Math.max(cap * 3, 250),
+    indexedQuery: () =>
+      db
+        .collection("receipts")
+        .where("shopId", "==", params.shopId)
+        .orderBy("createdAt", "desc")
+        .limit(cap),
+    fallbackSort: (a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""),
+  });
 
-  let list = snap.docs.map((d) => ({ ...(d.data() as SetuReceipt), id: d.id }));
   if (params.customerId) {
     list = list.filter((r) => r.customerId === params.customerId);
   }
@@ -55,14 +63,21 @@ export async function listShopTransactions(params: {
   if (!db) throw new ServiceUnavailableError("Database service unavailable");
 
   const cap = Math.min(Math.max(params.limit ?? 60, 1), 100);
-  const snap = await db
-    .collection("transactions")
-    .where("shopId", "==", params.shopId)
-    .orderBy("createdAt", "desc")
-    .limit(cap)
-    .get();
+  let list = await queryShopCollectionWithFallback<SetuTransaction>({
+    db,
+    collectionName: "transactions",
+    shopId: params.shopId,
+    limit: cap,
+    fallbackLimit: Math.max(cap * 3, 250),
+    indexedQuery: () =>
+      db
+        .collection("transactions")
+        .where("shopId", "==", params.shopId)
+        .orderBy("createdAt", "desc")
+        .limit(cap),
+    fallbackSort: (a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""),
+  });
 
-  let list = snap.docs.map((d) => ({ ...(d.data() as SetuTransaction), id: d.id }));
   if (params.receiptId) {
     list = list.filter((t) => t.receiptId === params.receiptId);
   }
@@ -354,14 +369,20 @@ export async function listShopExpenses(params: {
   if (!db) throw new ServiceUnavailableError("Database service unavailable");
 
   const cap = Math.min(Math.max(params.limit ?? 60, 1), 100);
-  const snap = await db
-    .collection("expenses")
-    .where("shopId", "==", params.shopId)
-    .orderBy("date", "desc")
-    .limit(cap)
-    .get();
-
-  return snap.docs.map((d) => ({ ...(d.data() as SetuExpense), id: d.id }));
+  return queryShopCollectionWithFallback<SetuExpense>({
+    db,
+    collectionName: "expenses",
+    shopId: params.shopId,
+    limit: cap,
+    fallbackLimit: Math.max(cap * 3, 250),
+    indexedQuery: () =>
+      db
+        .collection("expenses")
+        .where("shopId", "==", params.shopId)
+        .orderBy("date", "desc")
+        .limit(cap),
+    fallbackSort: (a, b) => (b.date || "").localeCompare(a.date || ""),
+  });
 }
 
 export async function createShopExpense(params: {

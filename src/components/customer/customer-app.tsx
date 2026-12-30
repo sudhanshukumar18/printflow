@@ -1,17 +1,31 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import dynamic from "next/dynamic";
 import { Home, FileText, Plus, User, Bell, AlertCircle, Store } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { CustomerHome } from "./home/customer-home";
-import { CustomerOrders } from "./orders/customer-orders";
-import { UploadFlow } from "./upload/upload-flow";
-import { CustomerProfile } from "./profile/customer-profile";
-import { NotificationsPanel } from "../notifications/notifications-panel";
 import { getShopBySlug, getAllShops, matchShopBySlug, saveShop, slugify } from "@/lib/multi-shop";
 import { getShopBySlugFromDB, getAllShopsFromDB, purgeLegacyDemoData } from "@/lib/db-service";
 import type { PrintCenter } from "@/lib/types";
+
+const CustomerOrders = dynamic(
+  () => import("./orders/customer-orders").then((m) => m.CustomerOrders),
+  { ssr: false }
+);
+const UploadFlow = dynamic(
+  () => import("./upload/upload-flow").then((m) => m.UploadFlow),
+  { ssr: false }
+);
+const CustomerProfile = dynamic(
+  () => import("./profile/customer-profile").then((m) => m.CustomerProfile),
+  { ssr: false }
+);
+const NotificationsPanel = dynamic(
+  () => import("../notifications/notifications-panel").then((m) => m.NotificationsPanel),
+  { ssr: false }
+);
 
 type Tab = "home" | "orders" | "upload" | "profile";
 
@@ -50,6 +64,12 @@ export function CustomerApp() {
       setRequestedStoreSlug(storeSlug || null);
 
       if (storeSlug) {
+        // Optimistic immediate resolution from local cache if present on this device
+        const localHit = getShopBySlug(storeSlug);
+        if (localHit) {
+          applyResolvedShop(localHit);
+        }
+
         try {
           const dbShop = await getShopBySlugFromDB(storeSlug);
           if (dbShop) {
@@ -58,9 +78,7 @@ export function CustomerApp() {
           }
         } catch {}
 
-        const found = getShopBySlug(storeSlug);
-        if (found) {
-          applyResolvedShop(found);
+        if (localHit) {
           return;
         }
 
@@ -98,16 +116,6 @@ export function CustomerApp() {
           }
         } catch {}
 
-        // Also check full DB list using prefix/token matching
-        try {
-          const allDb = await getAllShopsFromDB();
-          const matchedFromDb = matchShopBySlug(allDb, storeSlug);
-          if (matchedFromDb) {
-            applyResolvedShop(matchedFromDb);
-            return;
-          }
-        } catch {}
-
         if (!cancelled) {
           setStoreNotFoundSlug(storeSlug);
           setIsResolvingShop(false);
@@ -115,7 +123,12 @@ export function CustomerApp() {
         return;
       }
 
-      // No explicit ?store= parameter: fallback to first real shop from database or local
+      // No explicit ?store= parameter: show local primary shop first, then refresh from DB
+      const all = getAllShops();
+      const defaultShop = all.find((s) => s.id === "center_001") || all[0];
+      if (defaultShop) {
+        applyResolvedShop(defaultShop);
+      }
       try {
         const allDb = await getAllShopsFromDB();
         const primary = allDb.find((s) => s.id === "center_001") || allDb[0];
@@ -125,11 +138,7 @@ export function CustomerApp() {
         }
       } catch {}
 
-      const all = getAllShops();
-      const defaultShop = all.find((s) => s.id === "center_001") || all[0];
-      if (defaultShop) {
-        applyResolvedShop(defaultShop);
-      } else if (!cancelled) {
+      if (!defaultShop && !cancelled) {
         setIsResolvingShop(false);
       }
     };

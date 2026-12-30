@@ -10,7 +10,7 @@ import type { User, UserRole, PrintCenter } from "@/lib/types";
 import { DEMO_USERS } from "@/lib/mock-data";
 import { isUserAdmin, DEFAULT_ALL_USERS, saveUser, saveShop, slugify } from "@/lib/multi-shop";
 import { calculateTrialExpiry } from "@/lib/subscription";
-import { getCachedPlatformConfig } from "@/lib/db-service";
+import { getCachedPlatformConfig } from "@/lib/platform-config";
 import { useClerkConfig } from "@/components/auth/clerk-provider-wrapper";
 
 interface AuthContextType {
@@ -44,7 +44,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const isCustomerLink = params.has("store") || params.has("shop") || params.get("mode") === "customer";
 
         if (isCustomerLink) {
-          // Customer link provided by shop owner!
           const savedContact = localStorage.getItem("printflow_customer_contact");
           let contactName = "Guest Customer";
           let contactPhone = "";
@@ -67,46 +66,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           };
           setUser(customerUser);
           localStorage.setItem("printflow_user", JSON.stringify(customerUser));
-        } else {
-          if (isClerkActive) {
-            // When Clerk is active, auth is driven by Clerk
-            const savedUser = localStorage.getItem("printflow_user");
-            if (savedUser) {
-              try {
-                const parsed = JSON.parse(savedUser);
-                if (parsed && parsed.id && parsed.id !== "owner_admin") {
-                  if (isUserAdmin(parsed)) {
-                    parsed.role = "ADMIN";
-                  } else if (parsed.role === "ADMIN") {
-                    parsed.role = "PRINT_CENTER_OWNER";
-                    try {
-                      localStorage.setItem("printflow_user", JSON.stringify(parsed));
-                      localStorage.setItem("printflow_user_role", "PRINT_CENTER_OWNER");
-                    } catch {}
-                  }
-                  setUser(parsed);
-                } else {
-                  setUser(null);
+        } else if (isClerkActive) {
+          const savedUser = localStorage.getItem("printflow_user");
+          if (savedUser) {
+            try {
+              const parsed = JSON.parse(savedUser);
+              if (parsed && parsed.id && parsed.id !== "owner_admin") {
+                if (isUserAdmin(parsed)) {
+                  parsed.role = "ADMIN";
+                } else if (parsed.role === "ADMIN") {
+                  parsed.role = "PRINT_CENTER_OWNER";
+                  try {
+                    localStorage.setItem("printflow_user", JSON.stringify(parsed));
+                    localStorage.setItem("printflow_user_role", "PRINT_CENTER_OWNER");
+                  } catch {}
                 }
-              } catch {
+                setUser(parsed);
+              } else {
                 setUser(null);
               }
-            } else {
+            } catch {
               setUser(null);
             }
           } else {
-            // Fallback demo owner only if Clerk keys are not configured
-            let initialUser: User = DEMO_USERS[1];
-            const explicitRole = localStorage.getItem("printflow_user_role");
-            if (explicitRole === "ADMIN" && isUserAdmin(DEFAULT_ALL_USERS[0])) {
-              initialUser = DEFAULT_ALL_USERS[0];
-            }
-            if (!isUserAdmin(initialUser) && initialUser.role === "ADMIN") {
-              initialUser.role = "PRINT_CENTER_OWNER";
-            }
-            setUser(initialUser);
-            localStorage.setItem("printflow_user", JSON.stringify(initialUser));
+            setUser(null);
           }
+        } else {
+          let initialUser: User = DEMO_USERS[1];
+          const explicitRole = localStorage.getItem("printflow_user_role");
+          if (explicitRole === "ADMIN" && isUserAdmin(DEFAULT_ALL_USERS[0])) {
+            initialUser = DEFAULT_ALL_USERS[0];
+          }
+          if (!isUserAdmin(initialUser) && initialUser.role === "ADMIN") {
+            initialUser.role = "PRINT_CENTER_OWNER";
+          }
+          setUser(initialUser);
+          localStorage.setItem("printflow_user", JSON.stringify(initialUser));
         }
       } catch {
         setUser(null);
@@ -238,17 +233,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setExternalUser = useCallback((newUser: User | null) => {
-    if (newUser) {
-      if (isUserAdmin(newUser)) {
-        newUser = { ...newUser, role: "ADMIN" };
-      } else if (newUser.role === "ADMIN") {
-        newUser = { ...newUser, role: "PRINT_CENTER_OWNER" };
+    let normalized = newUser;
+    if (normalized) {
+      if (isUserAdmin(normalized)) {
+        normalized = { ...normalized, role: "ADMIN" };
+      } else if (normalized.role === "ADMIN") {
+        normalized = { ...normalized, role: "PRINT_CENTER_OWNER" };
       }
     }
-    setUser(newUser);
-    if (newUser) {
-      localStorage.setItem("printflow_user", JSON.stringify(newUser));
-      localStorage.setItem("printflow_user_role", newUser.role);
+    setUser((prev) => {
+      if (!normalized && !prev) return prev;
+      if (
+        normalized &&
+        prev &&
+        prev.id === normalized.id &&
+        prev.role === normalized.role &&
+        prev.printCenterId === normalized.printCenterId &&
+        prev.email === normalized.email &&
+        prev.fullName === normalized.fullName &&
+        prev.subscriptionStatus === normalized.subscriptionStatus
+      ) {
+        return prev;
+      }
+      return normalized;
+    });
+    if (normalized) {
+      localStorage.setItem("printflow_user", JSON.stringify(normalized));
+      localStorage.setItem("printflow_user_role", normalized.role);
     } else {
       localStorage.removeItem("printflow_user");
       localStorage.removeItem("printflow_user_role");

@@ -45,8 +45,13 @@ import {
 } from "@/lib/offline-drafts";
 import { formatCurrency } from "@/lib/utils";
 import type { SetuApplicationStatus } from "@/lib/types/setu";
+import dynamic from "next/dynamic";
 import { SetuEmptyState, SetuErrorBanner, SetuModal } from "./setu-ui-primitives";
-import { SetuPackageGeneratorModal } from "./setu-package-modal";
+
+const SetuPackageGeneratorModal = dynamic(
+  () => import("./setu-package-modal").then((m) => m.SetuPackageGeneratorModal),
+  { ssr: false }
+);
 
 interface SetuApplicationsPanelProps {
   shopId: string;

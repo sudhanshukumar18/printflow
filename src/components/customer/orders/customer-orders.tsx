@@ -1,13 +1,18 @@
 "use client";
 
 import React, { useState } from "react";
+import dynamic from "next/dynamic";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { formatCurrency, formatRelativeTime } from "@/lib/utils";
 import { ORDER_STATUS_LABELS, ORDER_STATUS_COLORS } from "@/lib/types";
 import type { PrintOrder, OrderStatus } from "@/lib/types";
 import { FileText, Check, Clock, RotateCcw, Package, ChevronRight, X as XIcon, AlertCircle } from "lucide-react";
-import { OrderDetailView } from "./order-detail-view";
+
+const OrderDetailView = dynamic(
+  () => import("./order-detail-view").then((m) => m.OrderDetailView),
+  { ssr: false }
+);
 
 type FilterTab = "all" | "active" | "completed" | "cancelled";
 

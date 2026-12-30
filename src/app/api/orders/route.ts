@@ -64,6 +64,7 @@ export async function GET(req: Request) {
     const snap = await db
       .collection("orders")
       .where("printCenterId", "==", shopId)
+      .limit(200)
       .get();
 
     const orders: PrintOrder[] = snap.docs.map((d) => d.data() as PrintOrder);

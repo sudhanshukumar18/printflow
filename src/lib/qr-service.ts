@@ -1,5 +1,3 @@
-import QRCode from "qrcode";
-
 export interface QrOptions {
   width?: number;
   margin?: number;
@@ -15,6 +13,7 @@ export interface QrOptions {
 export async function generateQrDataUrl(text: string, options: QrOptions = {}): Promise<string> {
   const { width = 400, margin = 1, color = { dark: "#0f172a", light: "#ffffff" } } = options;
   try {
+    const QRCode = (await import("qrcode")).default;
     return await QRCode.toDataURL(text, {
       width,
       margin,
@@ -34,6 +33,7 @@ export async function generateQrDataUrl(text: string, options: QrOptions = {}): 
 export async function generateQrSvg(text: string, options: QrOptions = {}): Promise<string> {
   const { margin = 1, color = { dark: "#0f172a", light: "#ffffff" } } = options;
   try {
+    const QRCode = (await import("qrcode")).default;
     return await QRCode.toString(text, {
       type: "svg",
       margin,

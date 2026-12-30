@@ -1,4 +1,5 @@
 import { getAdminDb } from "../firebase-admin";
+import { queryShopCollectionWithFallback } from "../repositories/firestore-query";
 import { ServiceUnavailableError } from "../errors/app-error";
 import { computeSetuAnalyticsReport, getIstDateKey } from "@/lib/setu-analytics";
 import type {
@@ -27,46 +28,82 @@ export async function generateShopSetuReport(params: {
 
   const todayKey = getIstDateKey();
 
-  const [custSnap, appSnap, rcpSnap, expSnap, tokSnap] = await Promise.all([
-    db
-      .collection("customers")
-      .where("shopId", "==", params.shopId)
-      .where("isDeleted", "==", false)
-      .orderBy("updatedAt", "desc")
-      .limit(250)
-      .get(),
-    db
-      .collection("applications")
-      .where("shopId", "==", params.shopId)
-      .orderBy("updatedAt", "desc")
-      .limit(250)
-      .get(),
-    db
-      .collection("receipts")
-      .where("shopId", "==", params.shopId)
-      .orderBy("createdAt", "desc")
-      .limit(250)
-      .get(),
-    db
-      .collection("expenses")
-      .where("shopId", "==", params.shopId)
-      .orderBy("date", "desc")
-      .limit(250)
-      .get(),
-    db
-      .collection("tokens")
-      .where("shopId", "==", params.shopId)
-      .where("dateKey", "==", todayKey)
-      .orderBy("tokenNumber", "asc")
-      .limit(100)
-      .get(),
+  const [customers, applications, receipts, expenses, todayTokens] = await Promise.all([
+    queryShopCollectionWithFallback<SetuCustomer>({
+      db,
+      collectionName: "customers",
+      shopId: params.shopId,
+      limit: 250,
+      fallbackLimit: 400,
+      indexedQuery: () =>
+        db
+          .collection("customers")
+          .where("shopId", "==", params.shopId)
+          .where("isDeleted", "==", false)
+          .orderBy("updatedAt", "desc")
+          .limit(250),
+      fallbackFilter: (c) => c.isDeleted !== true,
+      fallbackSort: (a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""),
+    }),
+    queryShopCollectionWithFallback<SetuApplication>({
+      db,
+      collectionName: "applications",
+      shopId: params.shopId,
+      limit: 250,
+      fallbackLimit: 400,
+      indexedQuery: () =>
+        db
+          .collection("applications")
+          .where("shopId", "==", params.shopId)
+          .orderBy("updatedAt", "desc")
+          .limit(250),
+      fallbackSort: (a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""),
+    }),
+    queryShopCollectionWithFallback<SetuReceipt>({
+      db,
+      collectionName: "receipts",
+      shopId: params.shopId,
+      limit: 250,
+      fallbackLimit: 400,
+      indexedQuery: () =>
+        db
+          .collection("receipts")
+          .where("shopId", "==", params.shopId)
+          .orderBy("createdAt", "desc")
+          .limit(250),
+      fallbackSort: (a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""),
+    }),
+    queryShopCollectionWithFallback<SetuExpense>({
+      db,
+      collectionName: "expenses",
+      shopId: params.shopId,
+      limit: 250,
+      fallbackLimit: 400,
+      indexedQuery: () =>
+        db
+          .collection("expenses")
+          .where("shopId", "==", params.shopId)
+          .orderBy("date", "desc")
+          .limit(250),
+      fallbackSort: (a, b) => (b.date || "").localeCompare(a.date || ""),
+    }),
+    queryShopCollectionWithFallback<SetuToken>({
+      db,
+      collectionName: "tokens",
+      shopId: params.shopId,
+      limit: 100,
+      fallbackLimit: 250,
+      indexedQuery: () =>
+        db
+          .collection("tokens")
+          .where("shopId", "==", params.shopId)
+          .where("dateKey", "==", todayKey)
+          .orderBy("tokenNumber", "asc")
+          .limit(100),
+      fallbackFilter: (t) => t.dateKey === todayKey,
+      fallbackSort: (a, b) => a.tokenNumber - b.tokenNumber,
+    }),
   ]);
-
-  const customers = custSnap.docs.map((d) => ({ ...(d.data() as SetuCustomer), id: d.id }));
-  const applications = appSnap.docs.map((d) => ({ ...(d.data() as SetuApplication), id: d.id }));
-  const receipts = rcpSnap.docs.map((d) => ({ ...(d.data() as SetuReceipt), id: d.id }));
-  const expenses = expSnap.docs.map((d) => ({ ...(d.data() as SetuExpense), id: d.id }));
-  const todayTokens = tokSnap.docs.map((d) => ({ ...(d.data() as SetuToken), id: d.id }));
 
   const report = computeSetuAnalyticsReport({
     customers,

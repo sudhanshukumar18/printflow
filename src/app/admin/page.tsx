@@ -1,20 +1,39 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { ShieldAlert, ArrowLeft, ShieldCheck } from "lucide-react";
+import { ShieldAlert, ArrowLeft } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
-import { AdminPanel } from "@/components/admin/admin-panel";
+
+const emptySubscribe = () => () => {};
+
+const AdminPanel = dynamic(
+  () => import("@/components/admin/admin-panel").then((m) => m.AdminPanel),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: "#0f172a",
+          color: "white",
+        }}
+      >
+        <p style={{ color: "#94a3b8", fontSize: 14 }}>Loading SuperAdmin Console...</p>
+      </div>
+    ),
+  }
+);
 
 import { isUserAdmin, SOLE_ADMIN_EMAIL } from "@/lib/multi-shop";
 
 export default function AdminPage() {
   const { user, isLoading } = useAuth();
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
   if (isLoading || !mounted) {
     return (

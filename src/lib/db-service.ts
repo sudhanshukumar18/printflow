@@ -21,7 +21,8 @@ import {
 import { db, auth } from "./firebase";
 import type { User, UserRole, PrintCenter, PrintOrder, OrderItem, OrderStatus, PaymentStatus, SubscriptionPlan, SubscriptionStatus, PlatformConfig, SubscriptionPayment } from "./types";
 import { DEFAULT_PLATFORM_CONFIG } from "./types";
-import { slugify, SOLE_ADMIN_EMAIL, matchShopBySlug, saveShop } from "./multi-shop";
+import { getCachedPlatformConfig, LOCAL_CONFIG_KEY } from "./platform-config";
+import { slugify, SOLE_ADMIN_EMAIL, saveShop } from "./multi-shop";
 import { calculateTrialExpiry, DEFAULT_SUBSCRIPTION_PLANS } from "./subscription";
 import { generatePickupCode, calculateRetentionDeleteAt } from "./utils";
 
@@ -33,7 +34,6 @@ const PLANS_COL = "subscription_plans";
 const SUB_PAYMENTS_COL = "subscription_payments";
 const CONFIG_COL = "platform_config";
 const CONFIG_DOC_ID = "global_settings";
-const LOCAL_CONFIG_KEY = "printflow_platform_config";
 
 function hasFirebaseAuth(): boolean {
   return Boolean(auth?.currentUser);
@@ -292,11 +292,15 @@ export async function getShopBySlugFromDB(slug: string): Promise<PrintCenter | n
           return data.shop as PrintCenter;
         }
       }
+      // Authoritative 404 means the server already searched all shops & owners; avoid slow client fallback scans
+      if (res.status === 404) {
+        return null;
+      }
     } catch {}
   }
 
   try {
-    // 2. Direct Firestore slug query
+    // 2. Direct Firestore slug query fallback (when server API is unavailable)
     const q = query(collection(db, SHOPS_COL), where("slug", "==", clean));
     const snap = await getDocs(q);
     if (!snap.empty) {
@@ -310,14 +314,6 @@ export async function getShopBySlugFromDB(slug: string): Promise<PrintCenter | n
     if (byId) {
       saveShop(byId);
       return byId;
-    }
-
-    // 4. Smart match across all DB shops (matches slugified shop name / prefix token)
-    const allShops = await getAllShopsFromDB();
-    const fuzzy = matchShopBySlug(allShops, slug);
-    if (fuzzy) {
-      saveShop(fuzzy);
-      return fuzzy;
     }
 
     return null;
@@ -799,17 +795,7 @@ export async function updateShopSubscriptionInDB(
 
 // ── PLATFORM CONFIGURATION & ADMIN SETTINGS OPERATIONS ──
 
-export function getCachedPlatformConfig(): PlatformConfig {
-  if (typeof window === "undefined") return DEFAULT_PLATFORM_CONFIG;
-  try {
-    const raw = localStorage.getItem(LOCAL_CONFIG_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return { ...DEFAULT_PLATFORM_CONFIG, ...parsed };
-    }
-  } catch {}
-  return DEFAULT_PLATFORM_CONFIG;
-}
+export { getCachedPlatformConfig };
 
 export async function getPlatformConfigFromDB(): Promise<PlatformConfig> {
   try {

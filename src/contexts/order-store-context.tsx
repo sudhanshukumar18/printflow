@@ -32,9 +32,7 @@ import {
   updateOrderStatusInDB,
   updateOrderPaymentStatusInDB,
   subscribeToAllOrders,
-  getAllOrdersFromDB,
   subscribeToShopOrders,
-  getOrdersForShopFromDB,
 } from "@/lib/db-service";
 import { useAuth } from "@/contexts/auth-context";
 import { onAuthStateChanged } from "firebase/auth";
@@ -427,6 +425,31 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
   }, [notifications]);
 
 
+  // Authoritative server fetch once per owner shop session (avoids double fetch when Firebase auth flips)
+  const fetchedShopKeyRef = React.useRef<string | null>(null);
+  useEffect(() => {
+    if (!user || user.role !== "PRINT_CENTER_OWNER" || !user.printCenterId) return;
+    const key = `${user.id}:${user.printCenterId}`;
+    if (fetchedShopKeyRef.current === key) return;
+    fetchedShopKeyRef.current = key;
+
+    let cancelled = false;
+    fetch(`/api/orders?shopId=${encodeURIComponent(user.printCenterId)}`)
+      .then(async (res) => {
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (Array.isArray(data?.orders) && data.orders.length > 0 && !cancelled) {
+          setOrders((prev) => dedupeOrders([...prev, ...data.orders]));
+          emitIssueNotifications(data.orders);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, emitIssueNotifications]);
+
   // Real-time Cloud Firestore synchronization & Cross-tab local sync
   useEffect(() => {
     let cancelled = false;
@@ -439,26 +462,9 @@ export function OrderStoreProvider({ children }: { children: React.ReactNode }) 
     let unsubscribe = () => {};
 
     if (user && user.role === "ADMIN" && firebaseUid === user.id) {
-      getAllOrdersFromDB().then(mergeOrders);
       unsubscribe = subscribeToAllOrders(mergeOrders);
-    } else if (user && user.role === "PRINT_CENTER_OWNER" && user.printCenterId) {
-      const shopId = user.printCenterId;
-      // Authoritative Clerk-authenticated API fetch
-      fetch(`/api/orders?shopId=${encodeURIComponent(shopId)}`)
-        .then(async (res) => {
-          if (!res.ok) return;
-          const data = await res.json();
-          if (Array.isArray(data?.orders)) {
-            mergeOrders(data.orders);
-          }
-        })
-        .catch(() => {});
-
-      // Scoped Firestore realtime listener only once Firebase custom auth is active
-      if (firebaseUid === user.id) {
-        getOrdersForShopFromDB(shopId).then(mergeOrders);
-        unsubscribe = subscribeToShopOrders(shopId, mergeOrders);
-      }
+    } else if (user && user.role === "PRINT_CENTER_OWNER" && user.printCenterId && firebaseUid === user.id) {
+      unsubscribe = subscribeToShopOrders(user.printCenterId, mergeOrders);
     }
 
     // Cross-tab real-time synchronization via storage event

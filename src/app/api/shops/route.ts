@@ -36,17 +36,62 @@ export async function GET(req: NextRequest) {
     const listParam = searchParams.get("list") === "1";
 
     const adminDb = getAdminDb();
+
+    // Fast path: direct ID lookup without loading whole collection
+    if (idParam && adminDb) {
+      try {
+        const directSnap = await adminDb.collection("shops").doc(idParam).get();
+        if (directSnap.exists) {
+          return NextResponse.json({
+            success: true,
+            shop: sanitizePublicShop({ ...(directSnap.data() as PrintCenter), id: directSnap.id }),
+          });
+        }
+      } catch {
+        // Fall through to DEFAULT_SHOPS fallback if Firestore is temporarily unreachable
+      }
+    }
+
+    // Fast path: indexed exact slug query before scanning shops collection
+    if (slugParam && adminDb && !listParam) {
+      const cleanSlug = slugify(slugParam);
+      if (cleanSlug) {
+        try {
+          const slugSnap = await adminDb
+            .collection("shops")
+            .where("slug", "==", cleanSlug)
+            .limit(1)
+            .get();
+          if (!slugSnap.empty) {
+            const docSnap = slugSnap.docs[0];
+            return NextResponse.json({
+              success: true,
+              shop: sanitizePublicShop({ ...(docSnap.data() as PrintCenter), id: docSnap.id }),
+            });
+          }
+        } catch {
+          // Fall through on transient error
+        }
+      }
+    }
+
     let shops: PrintCenter[] = [];
+    let dbUnavailable = false;
 
     if (adminDb) {
-      const snap = await adminDb.collection("shops").get();
-      shops = snap.docs.map((d) => ({ ...(d.data() as PrintCenter), id: d.id }));
+      try {
+        const snap = await adminDb.collection("shops").limit(200).get();
+        shops = snap.docs.map((d) => ({ ...(d.data() as PrintCenter), id: d.id }));
+      } catch {
+        dbUnavailable = true;
+      }
     } else {
-      // Fallback to public Firestore read when Firebase Admin credentials aren't configured
       try {
         const snap = await getDocs(collection(clientDb, "shops"));
         shops = snap.docs.map((d) => ({ ...(d.data() as PrintCenter), id: d.id }));
-      } catch {}
+      } catch {
+        dbUnavailable = true;
+      }
     }
 
     if (shops.length === 0) {
@@ -81,26 +126,31 @@ export async function GET(req: NextRequest) {
     }
 
     // Fallback: if an owner account's name/first-name matches the slug, resolve via user -> printCenterId
-    if (adminDb) {
-      const clean = slugify(slugParam);
-      const usersSnap = await adminDb
-        .collection("users")
-        .where("role", "==", "PRINT_CENTER_OWNER")
-        .get();
-      const matchingUsers = usersSnap.docs
-        .map((d) => ({ ...(d.data() as User), id: d.id }))
-        .filter((u) => {
-          if (!u.printCenterId) return false;
-          const fullSlug = slugify(u.fullName || "");
-          const firstToken = fullSlug.split("-")[0] || "";
-          return fullSlug === clean || firstToken === clean;
-        });
+    if (adminDb && !dbUnavailable) {
+      try {
+        const clean = slugify(slugParam);
+        const usersSnap = await adminDb
+          .collection("users")
+          .where("role", "==", "PRINT_CENTER_OWNER")
+          .limit(200)
+          .get();
+        const matchingUsers = usersSnap.docs
+          .map((d) => ({ ...(d.data() as User), id: d.id }))
+          .filter((u) => {
+            if (!u.printCenterId) return false;
+            const fullSlug = slugify(u.fullName || "");
+            const firstToken = fullSlug.split("-")[0] || "";
+            return fullSlug === clean || firstToken === clean;
+          });
 
-      if (matchingUsers.length === 1 && matchingUsers[0].printCenterId) {
-        const ownerShop = shops.find((s) => s.id === matchingUsers[0].printCenterId);
-        if (ownerShop) {
-          return NextResponse.json({ success: true, shop: sanitizePublicShop(ownerShop) });
+        if (matchingUsers.length === 1 && matchingUsers[0].printCenterId) {
+          const ownerShop = shops.find((s) => s.id === matchingUsers[0].printCenterId);
+          if (ownerShop) {
+            return NextResponse.json({ success: true, shop: sanitizePublicShop(ownerShop) });
+          }
         }
+      } catch {
+        // Ignore fallback lookup errors
       }
     }
 

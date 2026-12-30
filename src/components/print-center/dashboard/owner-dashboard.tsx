@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Clock, Printer, IndianRupee,
   ChevronRight, CheckCircle2,
@@ -12,8 +13,16 @@ import { formatCurrency, formatRelativeTime } from "@/lib/utils";
 import { getShopForUser, slugify } from "@/lib/multi-shop";
 import type { PrintOrder } from "@/lib/types";
 import { ORDER_STATUS_LABELS, ORDER_STATUS_TRANSITIONS } from "@/lib/types";
-import { OrderInspectModal } from "../queue/order-inspect-modal";
-import { CounterStandeeModal } from "../settings/counter-standee-modal";
+
+const OrderInspectModal = dynamic(
+  () => import("../queue/order-inspect-modal").then((m) => m.OrderInspectModal),
+  { ssr: false }
+);
+
+const CounterStandeeModal = dynamic(
+  () => import("../settings/counter-standee-modal").then((m) => m.CounterStandeeModal),
+  { ssr: false }
+);
 
 interface OwnerDashboardProps {
   onNavigate: (tab: "dashboard" | "queue" | "services" | "analytics" | "settings") => void;

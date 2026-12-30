@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   Shield, Users, CheckCircle2, AlertTriangle, Lock, Search,
@@ -13,13 +14,32 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useOrderStore } from "@/contexts/order-store-context";
-import { CloudStorageManager } from "./cloud-storage-manager";
-import { PlatformSettingsManager } from "./platform-settings-manager";
 import { SectionErrorBoundary } from "../common/section-error-boundary";
-import { AdminPaymentsTab } from "./tabs/admin-payments-tab";
-import { AdminAnalyticsTab } from "./tabs/admin-analytics-tab";
-import { AdminExpiringTab } from "./tabs/admin-expiring-tab";
-import { PaymentReceiptModal } from "./modals/payment-receipt-modal";
+
+const CloudStorageManager = dynamic(
+  () => import("./cloud-storage-manager").then((m) => m.CloudStorageManager),
+  { ssr: false }
+);
+const PlatformSettingsManager = dynamic(
+  () => import("./platform-settings-manager").then((m) => m.PlatformSettingsManager),
+  { ssr: false }
+);
+const AdminPaymentsTab = dynamic(
+  () => import("./tabs/admin-payments-tab").then((m) => m.AdminPaymentsTab),
+  { ssr: false }
+);
+const AdminAnalyticsTab = dynamic(
+  () => import("./tabs/admin-analytics-tab").then((m) => m.AdminAnalyticsTab),
+  { ssr: false }
+);
+const AdminExpiringTab = dynamic(
+  () => import("./tabs/admin-expiring-tab").then((m) => m.AdminExpiringTab),
+  { ssr: false }
+);
+const PaymentReceiptModal = dynamic(
+  () => import("./modals/payment-receipt-modal").then((m) => m.PaymentReceiptModal),
+  { ssr: false }
+);
 import type { User, UserRole, PrintCenter, SubscriptionPlan, SubscriptionStatus, SubscriptionPayment } from "@/lib/types";
 import {
   getAllShops, saveShop, deleteShop, toggleShopStatus,
@@ -166,7 +186,10 @@ export function AdminPanel() {
   };
 
   useEffect(() => {
-    reloadData();
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void reloadData();
+    });
     const handleUsersUpdate = () => reloadData();
     const handleShopsUpdate = () => reloadData();
     const handlePlansUpdate = () => reloadData();
@@ -179,6 +202,7 @@ export function AdminPanel() {
     window.addEventListener("printflow:plans-updated", handlePlansUpdate);
     window.addEventListener("printflow:sub-payments-updated", handleSubPaymentsUpdate);
     return () => {
+      active = false;
       window.removeEventListener("printflow:users-updated", handleUsersUpdate);
       window.removeEventListener("printflow:shops-updated", handleShopsUpdate);
       window.removeEventListener("printflow:plans-updated", handlePlansUpdate);

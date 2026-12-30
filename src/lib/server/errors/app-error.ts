@@ -99,6 +99,66 @@ export function captureUnexpectedError(err: unknown, context: Record<string, unk
   }
 }
 
+function classifyFirestoreDependencyError(err: unknown): {
+  message: string;
+  code: string;
+  statusCode: number;
+} | null {
+  if (!err || typeof err !== "object") return null;
+  const rec = err as { code?: unknown; details?: unknown; message?: unknown };
+  const rawCode = rec.code;
+  const text = `${String(rec.message || "")} ${String(rec.details || "")}`.toLowerCase();
+
+  if (
+    rawCode === 9 ||
+    rawCode === "failed-precondition" ||
+    text.includes("failed_precondition") ||
+    text.includes("requires an index")
+  ) {
+    return {
+      statusCode: 503,
+      code: "FIRESTORE_INDEX_REQUIRED",
+      message:
+        "Firestore composite index is still initializing or not yet deployed. Run `firebase deploy --only firestore:indexes`.",
+    };
+  }
+
+  if (
+    rawCode === 16 ||
+    rawCode === "unauthenticated" ||
+    rawCode === 7 ||
+    rawCode === "permission-denied" ||
+    text.includes("decoder routines") ||
+    text.includes("invalid_grant") ||
+    text.includes("unauthenticated")
+  ) {
+    return {
+      statusCode: 503,
+      code: "FIREBASE_ADMIN_AUTH_ERROR",
+      message:
+        "Firebase Admin authentication failed. Check FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY.",
+    };
+  }
+
+  if (
+    rawCode === 14 ||
+    rawCode === 4 ||
+    rawCode === "unavailable" ||
+    rawCode === "deadline-exceeded" ||
+    text.includes("enotfound") ||
+    text.includes("etimedout") ||
+    text.includes("econnreset")
+  ) {
+    return {
+      statusCode: 503,
+      code: "FIRESTORE_UNAVAILABLE",
+      message: "Database connection temporarily unavailable. Please try again in a moment.",
+    };
+  }
+
+  return null;
+}
+
 export function toErrorResponse(
   err: unknown,
   requestId: string
@@ -115,6 +175,24 @@ export function toErrorResponse(
       },
       {
         status: err.statusCode,
+        headers: { "x-request-id": requestId },
+      }
+    );
+  }
+
+  const dependencyFailure = classifyFirestoreDependencyError(err);
+  if (dependencyFailure) {
+    captureUnexpectedError(err, { requestId, classifiedCode: dependencyFailure.code });
+    return NextResponse.json(
+      {
+        success: false,
+        requestId,
+        error: dependencyFailure.message,
+        errorCode: dependencyFailure.code,
+        category: "DEPENDENCY",
+      },
+      {
+        status: dependencyFailure.statusCode,
         headers: { "x-request-id": requestId },
       }
     );

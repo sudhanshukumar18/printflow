@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { getAdminDb, getAdminStorage } from "../firebase-admin";
+import { queryShopCollectionWithFallback } from "../repositories/firestore-query";
 import {
   NotFoundError,
   ServiceUnavailableError,
@@ -30,20 +31,29 @@ export async function listVaultDocuments(params: {
   if (!db) throw new ServiceUnavailableError("Database service unavailable");
 
   const cap = Math.min(Math.max(params.limit ?? 60, 1), 100);
-  let query: FirebaseFirestore.Query = db
-    .collection("customerDocuments")
-    .where("shopId", "==", params.shopId);
+  const rawDocs = await queryShopCollectionWithFallback<SetuVaultDocument>({
+    db,
+    collectionName: "customerDocuments",
+    shopId: params.shopId,
+    limit: cap,
+    fallbackLimit: Math.max(cap * 3, 250),
+    indexedQuery: () => {
+      let query: FirebaseFirestore.Query = db
+        .collection("customerDocuments")
+        .where("shopId", "==", params.shopId);
 
-  if (params.customerId) {
-    query = query.where("customerId", "==", params.customerId);
-  }
+      if (params.customerId) {
+        query = query.where("customerId", "==", params.customerId);
+      }
 
-  query = query.orderBy("createdAt", "desc");
+      return query.orderBy("createdAt", "desc").limit(cap);
+    },
+    fallbackFilter: (d) =>
+      d.deletedAt === null && (!params.customerId || d.customerId === params.customerId),
+    fallbackSort: (a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""),
+  });
 
-  const snap = await query.limit(cap).get();
-  let docs = snap.docs
-    .map((d) => ({ ...(d.data() as SetuVaultDocument), id: d.id }))
-    .filter((d) => d.deletedAt === null);
+  let docs = rawDocs.filter((d) => d.deletedAt === null);
 
   if (params.category) {
     docs = docs.filter((d) => d.category === params.category);

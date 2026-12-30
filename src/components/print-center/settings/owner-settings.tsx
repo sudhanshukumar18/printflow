@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import dynamic from "next/dynamic";
 import {
   User, Shield, Store, Globe, MessageSquare,
   Palette, Database, HelpCircle, Save, CheckCircle2,
@@ -17,13 +18,23 @@ import { useSubscription } from "@/hooks/use-subscription";
 import { formatExpiryDisplay, getSubscriptionPlans } from "@/lib/subscription";
 import { formatCurrency } from "@/lib/utils";
 import { DEMO_PRINT_CENTER } from "@/lib/mock-data";
-import { CounterStandeeModal } from "./counter-standee-modal";
 import { THEMES, ThemeId, applyTheme, getSavedThemeId } from "@/lib/theme";
 import { saveShop, slugify, isUserAdmin, SOLE_ADMIN_EMAIL } from "@/lib/multi-shop";
 import { saveShopToDB, saveShopToDBWithStatus } from "@/lib/db-service";
 import type { PaymentGatewayProvider, PaymentGatewaySettings } from "@/lib/types";
-import { CloudStorageManager } from "../../admin/cloud-storage-manager";
-import { StaffMembersPanel } from "./staff-members-panel";
+
+const CounterStandeeModal = dynamic(
+  () => import("./counter-standee-modal").then((m) => m.CounterStandeeModal),
+  { ssr: false }
+);
+const CloudStorageManager = dynamic(
+  () => import("../../admin/cloud-storage-manager").then((m) => m.CloudStorageManager),
+  { ssr: false }
+);
+const StaffMembersPanel = dynamic(
+  () => import("./staff-members-panel").then((m) => m.StaffMembersPanel),
+  { ssr: false }
+);
 
 type SettingsTab =
   | "profile"

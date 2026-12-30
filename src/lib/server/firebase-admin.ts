@@ -5,9 +5,9 @@ import { getStorage, Storage } from "firebase-admin/storage";
 
 function formatPrivateKey(key?: string): string | undefined {
   if (!key) return undefined;
-  let formatted = key.replace(/^["']|["']$/g, "");
-  formatted = formatted.replace(/\\n/g, "\n");
-  return formatted;
+  let formatted = key.trim().replace(/^["']|["']$/g, "");
+  formatted = formatted.replace(/\\\\n/g, "\n").replace(/\\n/g, "\n").replace(/\r/g, "");
+  return formatted.trim();
 }
 
 function resolveServiceAccountConfig(): {

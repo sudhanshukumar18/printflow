@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
 import {
   X,
@@ -38,7 +39,7 @@ import type {
   OrderFileVersion,
   OrderActivityEvent,
 } from "@/lib/types";
-import { DocumentEditor, type EditorToolTab } from "@/components/editor/document-editor";
+import type { EditorToolTab } from "@/components/editor/document-editor";
 import {
   loadOrderPdfForEditor,
   resolveOwnerOrderEditPermission,
@@ -49,7 +50,6 @@ import {
   fetchOrderIssuesBundle,
   getLocalIssuesBundle,
 } from "@/lib/issue-client";
-import { OrderIssueOwnerPanel } from "./order-issue-owner-panel";
 import { useAuth } from "@/contexts/auth-context";
 import {
   prepareSingleOrderPrintReadyPdf,
@@ -57,6 +57,15 @@ import {
   openPrintReadyPdfTab,
   type SmartPrintClientResult,
 } from "@/lib/smart-print-client";
+
+const DocumentEditor = dynamic(
+  () => import("@/components/editor/document-editor").then((m) => m.DocumentEditor),
+  { ssr: false }
+);
+const OrderIssueOwnerPanel = dynamic(
+  () => import("./order-issue-owner-panel").then((m) => m.OrderIssueOwnerPanel),
+  { ssr: false }
+);
 import {
   ORDER_STATUS_LABELS,
   PAPER_SIZE_LABELS,

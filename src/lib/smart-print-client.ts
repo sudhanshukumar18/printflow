@@ -3,14 +3,11 @@
 import { resolveStorageDownloadUrl } from "./storage-service";
 import { getLocalIssuesBundle, resolveAuthorizedAssetUrl } from "./issue-client";
 import { getOrderVersionBytesFromIDB } from "./editor-storage";
-import {
-  buildBatchPrintZip,
-  buildPrintReadyPdf,
-  SmartPrintError,
-  type BatchZipOrderInput,
-  type SmartPrintInputFile,
-  type SmartPrintOptions,
-  type SmartPrintSkippedFileInfo,
+import type {
+  BatchZipOrderInput,
+  SmartPrintInputFile,
+  SmartPrintOptions,
+  SmartPrintSkippedFileInfo,
 } from "./smart-print-engine";
 import type { OrderFile, OrderItem, Orientation, PrintOrder } from "./types";
 
@@ -253,10 +250,14 @@ async function buildSingleOrderClientSide(params: {
   };
 
   try {
+    const { buildPrintReadyPdf } = await import("./smart-print-engine");
     return await buildPrintReadyPdf(inputFiles, options);
   } catch (err: unknown) {
-    if (err instanceof SmartPrintError) {
-      throw new SmartPrintClientError(err.message, err.code);
+    if (err instanceof Error && err.name === "SmartPrintError") {
+      throw new SmartPrintClientError(
+        err.message,
+        (err as Error & { code?: string }).code
+      );
     }
     throw err;
   }
@@ -478,6 +479,7 @@ export async function prepareBatchOrdersPrintZip(params: {
   }
   onProgress?.(orders.length, orders.length, orders[orders.length - 1].orderNumber);
 
+  const { buildBatchPrintZip } = await import("./smart-print-engine");
   const zipResult = await buildBatchPrintZip(batchInputs);
   const blob = new Blob([new Uint8Array(zipResult.zipBytes)], {
     type: "application/zip",

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   LayoutDashboard, Printer, Layers, BarChart3,
@@ -10,33 +11,99 @@ import {
   FileCheck2, FolderLock, Wallet, FileStack, Camera,
   Ticket, TrendingUp
 } from "lucide-react";
-import { SetuCustomersPanel } from "@/components/setu/setu-customers-panel";
-import { SetuGovServicesPanel } from "@/components/setu/setu-gov-services-panel";
-import { SetuApplicationsPanel } from "@/components/setu/setu-applications-panel";
-import { SetuVaultPanel } from "@/components/setu/setu-vault-panel";
-import { SetuBillingPanel } from "@/components/setu/setu-billing-panel";
-import { SetuPdfToolsPanel } from "@/components/setu/setu-pdf-tools-panel";
-import { SetuPhotoStudioPanel } from "@/components/setu/setu-photo-studio-panel";
-import { SetuTokensPanel } from "@/components/setu/setu-tokens-panel";
-import { SetuReportsPanel } from "@/components/setu/setu-reports-panel";
 import { useAuth } from "@/contexts/auth-context";
 import { useNetworkStatus } from "@/hooks/use-network-status";
 import { useOrderStore } from "@/contexts/order-store-context";
 import { useSubscription } from "@/hooks/use-subscription";
 import { OwnerDashboard } from "./dashboard/owner-dashboard";
-import { OwnerQueue } from "./queue/owner-queue";
-import { OwnerServices } from "./services/owner-services";
-import { OwnerAnalytics } from "./analytics/owner-analytics";
-import { OwnerSettings } from "./settings/owner-settings";
 import { SectionErrorBoundary } from "../common/section-error-boundary";
-import { NotificationsPanel } from "../notifications/notifications-panel";
-import { OrderInspectModal } from "./queue/order-inspect-modal";
 import { ClerkOwnerSidebarFooter } from "../auth/clerk-owner-profile";
 import { getShopForUser, getAllShops, isUserAdmin, saveShop, slugify } from "@/lib/multi-shop";
-import { saveShopToDB } from "@/lib/db-service";
 import { getDaysRemaining } from "@/lib/subscription";
 import type { PrintCenter } from "@/lib/types";
-import { OwnerPickupScreen } from "./pickup/owner-pickup-screen";
+
+function PanelTabLoadingSkeleton() {
+  return (
+    <div
+      style={{
+        padding: 28,
+        borderRadius: 16,
+        background: "#ffffff",
+        border: "1px solid #e2e8f0",
+        color: "#64748b",
+        fontSize: 13,
+        fontWeight: 600,
+      }}
+    >
+      Loading workspace module...
+    </div>
+  );
+}
+
+const SetuCustomersPanel = dynamic(
+  () => import("@/components/setu/setu-customers-panel").then((m) => m.SetuCustomersPanel),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const SetuGovServicesPanel = dynamic(
+  () => import("@/components/setu/setu-gov-services-panel").then((m) => m.SetuGovServicesPanel),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const SetuApplicationsPanel = dynamic(
+  () => import("@/components/setu/setu-applications-panel").then((m) => m.SetuApplicationsPanel),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const SetuVaultPanel = dynamic(
+  () => import("@/components/setu/setu-vault-panel").then((m) => m.SetuVaultPanel),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const SetuBillingPanel = dynamic(
+  () => import("@/components/setu/setu-billing-panel").then((m) => m.SetuBillingPanel),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const SetuPdfToolsPanel = dynamic(
+  () => import("@/components/setu/setu-pdf-tools-panel").then((m) => m.SetuPdfToolsPanel),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const SetuPhotoStudioPanel = dynamic(
+  () => import("@/components/setu/setu-photo-studio-panel").then((m) => m.SetuPhotoStudioPanel),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const SetuTokensPanel = dynamic(
+  () => import("@/components/setu/setu-tokens-panel").then((m) => m.SetuTokensPanel),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const SetuReportsPanel = dynamic(
+  () => import("@/components/setu/setu-reports-panel").then((m) => m.SetuReportsPanel),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const OwnerQueue = dynamic(
+  () => import("./queue/owner-queue").then((m) => m.OwnerQueue),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const OwnerServices = dynamic(
+  () => import("./services/owner-services").then((m) => m.OwnerServices),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const OwnerAnalytics = dynamic(
+  () => import("./analytics/owner-analytics").then((m) => m.OwnerAnalytics),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const OwnerSettings = dynamic(
+  () => import("./settings/owner-settings").then((m) => m.OwnerSettings),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const OwnerPickupScreen = dynamic(
+  () => import("./pickup/owner-pickup-screen").then((m) => m.OwnerPickupScreen),
+  { ssr: false, loading: () => <PanelTabLoadingSkeleton /> }
+);
+const NotificationsPanel = dynamic(
+  () => import("../notifications/notifications-panel").then((m) => m.NotificationsPanel),
+  { ssr: false }
+);
+const OrderInspectModal = dynamic(
+  () => import("./queue/order-inspect-modal").then((m) => m.OrderInspectModal),
+  { ssr: false }
+);
 
 type OwnerTab =
   | "dashboard"
@@ -117,9 +184,6 @@ export function OwnerApp() {
       if (!existing || existing.name !== cleanName || existing.slug !== cleanSlug) {
         saveShop(localRecord);
       }
-      if (user?.id) {
-        void saveShopToDB(localRecord).catch(() => {});
-      }
     };
 
     const loadShopInfo = () => {
@@ -136,9 +200,6 @@ export function OwnerApp() {
         const userShop = getShopForUser(user);
         if (userShop) {
           setShopName(userShop.name);
-          if (user?.id) {
-            void saveShopToDB(userShop).catch(() => {});
-          }
           return;
         }
       } catch { }

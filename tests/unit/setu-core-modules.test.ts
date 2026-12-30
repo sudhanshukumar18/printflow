@@ -309,3 +309,79 @@ describe("Setu Core API Routes Reject Unauthenticated Callers", () => {
     }
   });
 });
+
+describe("Firestore Missing-Index Fallback & Dependency Error Handling", () => {
+  it("falls back to single-field shopId scan when composite index throws code 9", async () => {
+    const {
+      isFirestoreMissingIndexError,
+      queryShopCollectionWithFallback,
+    } = await import("@/lib/server/repositories/firestore-query");
+
+    expect(
+      isFirestoreMissingIndexError(
+        Object.assign(new Error("9 FAILED_PRECONDITION: The query requires an index"), { code: 9 })
+      )
+    ).toBe(true);
+    expect(isFirestoreMissingIndexError(new Error("Some unrelated crash"))).toBe(false);
+
+    const mockDocs = [
+      { id: "c1", data: () => ({ shopId: "s1", name: "Old", isDeleted: false, updatedAt: "2026-01-01" }) },
+      { id: "c2", data: () => ({ shopId: "s1", name: "Deleted", isDeleted: true, updatedAt: "2026-02-01" }) },
+      { id: "c3", data: () => ({ shopId: "s1", name: "New", isDeleted: false, updatedAt: "2026-03-01" }) },
+    ];
+
+    const fakeDb = {
+      collection: () => ({
+        where: () => ({
+          limit: () => ({
+            get: async () => ({ docs: mockDocs }),
+          }),
+        }),
+      }),
+    } as unknown as import("firebase-admin/firestore").Firestore;
+
+    const results = await queryShopCollectionWithFallback<{
+      id: string;
+      name: string;
+      isDeleted: boolean;
+      updatedAt: string;
+    }>({
+      db: fakeDb,
+      collectionName: "customers",
+      shopId: "s1",
+      limit: 10,
+      indexedQuery: () =>
+        ({
+          get: async () => {
+            throw Object.assign(new Error("FAILED_PRECONDITION: The query requires an index"), {
+              code: 9,
+            });
+          },
+        }) as unknown as import("firebase-admin/firestore").Query,
+      fallbackFilter: (c) => c.isDeleted !== true,
+      fallbackSort: (a, b) => b.updatedAt.localeCompare(a.updatedAt),
+    });
+
+    expect(results.map((r) => r.name)).toEqual(["New", "Old"]);
+  });
+
+  it("maps Firebase Admin credential & availability errors to structured 503 responses", async () => {
+    const { toErrorResponse } = await import("@/lib/server/errors/app-error");
+
+    const authErrRes = toErrorResponse(
+      Object.assign(new Error("16 UNAUTHENTICATED: invalid grant"), { code: 16 }),
+      "req_test_auth"
+    );
+    expect(authErrRes.status).toBe(503);
+    const authJson = (await authErrRes.json()) as { errorCode: string };
+    expect(authJson.errorCode).toBe("FIREBASE_ADMIN_AUTH_ERROR");
+
+    const unavailRes = toErrorResponse(
+      Object.assign(new Error("14 UNAVAILABLE: DNS lookup failed"), { code: 14 }),
+      "req_test_unavail"
+    );
+    expect(unavailRes.status).toBe(503);
+    const unavailJson = (await unavailRes.json()) as { errorCode: string };
+    expect(unavailJson.errorCode).toBe("FIRESTORE_UNAVAILABLE");
+  });
+});

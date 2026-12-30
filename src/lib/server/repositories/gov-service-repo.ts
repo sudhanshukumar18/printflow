@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { getAdminDb } from "../firebase-admin";
+import { queryShopCollectionWithFallback } from "./firestore-query";
 import { NotFoundError, ServiceUnavailableError } from "../errors/app-error";
 import { DEFAULT_SETU_SERVICE_CATALOG } from "@/lib/setu-logic";
 import type { SetuGovService, SetuServiceCategory } from "@/lib/types/setu";
@@ -13,21 +14,34 @@ export async function listShopGovServices(params: {
   const db = getAdminDb();
   if (!db) throw new ServiceUnavailableError("Database service unavailable");
 
-  let query: FirebaseFirestore.Query = db
-    .collection("services")
-    .where("shopId", "==", params.shopId);
+  const items = await queryShopCollectionWithFallback<SetuGovService>({
+    db,
+    collectionName: "services",
+    shopId: params.shopId,
+    limit: 100,
+    fallbackLimit: 200,
+    indexedQuery: () => {
+      let query: FirebaseFirestore.Query = db
+        .collection("services")
+        .where("shopId", "==", params.shopId);
 
-  if (params.activeOnly) {
-    query = query.where("active", "==", true);
-  }
-  if (params.category) {
-    query = query.where("category", "==", params.category);
-  }
+      if (params.activeOnly) {
+        query = query.where("active", "==", true);
+      }
+      if (params.category) {
+        query = query.where("category", "==", params.category);
+      }
 
-  const snap = await query.limit(100).get();
-  return snap.docs
-    .map((d) => ({ ...(d.data() as SetuGovService), id: d.id }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+      return query.limit(100);
+    },
+    fallbackFilter: (s) => {
+      if (params.activeOnly && s.active !== true) return false;
+      if (params.category && s.category !== params.category) return false;
+      return true;
+    },
+  });
+
+  return items.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
 }
 
 export async function getGovServiceById(

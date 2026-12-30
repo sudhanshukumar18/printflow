@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useUser } from "@clerk/nextjs";
 import { signInWithCustomToken, signOut } from "firebase/auth";
 import { useAuth } from "@/contexts/auth-context";
@@ -28,6 +28,7 @@ export function ClerkAuthSync() {
 function ClerkAuthSyncInternal() {
   const { isLoaded, isSignedIn, user: clerkUser } = useUser();
   const { setExternalUser } = useAuth();
+  const lastSyncedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!isLoaded || !setExternalUser) return;
@@ -160,12 +161,27 @@ function ClerkAuthSyncInternal() {
       saveUser(activeUser);
       setExternalUser(activeUser);
 
-      // Ensure starter or existing shop syncs via /api/shops as well as Firebase auth sync
-      const targetShopToSync = starterShopToSync || existingShop || null;
+      const syncKey = `${clerkUser.id}:${resolvedCenterId || ""}:${role}`;
+      if (lastSyncedKeyRef.current === syncKey) {
+        return;
+      }
+      lastSyncedKeyRef.current = syncKey;
 
-      // Exchange Clerk session for Firebase custom token and persist user/shop
+      // Exchange Clerk session for Firebase custom token immediately without blocking on DB writes
       (async () => {
         try {
+          if (auth && auth.currentUser?.uid !== clerkUser.id) {
+            const res = await fetch("/api/auth/firebase-token", { method: "POST" });
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.success && data?.token && !cancelled) {
+                await signInWithCustomToken(auth, data.token);
+              }
+            }
+          }
+
+          if (cancelled) return;
+
           if (!existingShop && role === "PRINT_CENTER_OWNER") {
             const dbExisting = await getShopForUserFromDB(clerkUser.id);
             if (dbExisting && !cancelled) {
@@ -177,23 +193,9 @@ function ClerkAuthSyncInternal() {
             } else if (starterShopToSync) {
               await saveShopToDB(starterShopToSync);
             }
-          } else if (targetShopToSync) {
-            await saveShopToDB(targetShopToSync);
           }
 
-          if (auth && auth.currentUser?.uid !== clerkUser.id) {
-            const res = await fetch("/api/auth/firebase-token", { method: "POST" });
-            if (res.ok) {
-              const data = await res.json();
-              if (data?.success && data?.token && !cancelled) {
-                await signInWithCustomToken(auth, data.token);
-              }
-            }
-          }
           if (!cancelled && auth?.currentUser?.uid === clerkUser.id) {
-            if (targetShopToSync) {
-              await saveShopToDB(targetShopToSync);
-            }
             await saveUserToDB(activeUser);
           }
         } catch (err) {
@@ -201,6 +203,7 @@ function ClerkAuthSyncInternal() {
         }
       })();
     } else if (isLoaded && !isSignedIn) {
+      lastSyncedKeyRef.current = null;
       if (auth?.currentUser) {
         signOut(auth).catch(() => {});
       }

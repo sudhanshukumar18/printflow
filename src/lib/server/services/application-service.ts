@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { getAdminDb } from "../firebase-admin";
+import { queryShopCollectionWithFallback } from "../repositories/firestore-query";
 import {
   NotFoundError,
   ServiceUnavailableError,
@@ -34,22 +35,39 @@ export async function listShopApplications(params: {
   if (!db) throw new ServiceUnavailableError("Database service unavailable");
 
   const cap = Math.min(Math.max(params.limit ?? 60, 1), 100);
-  let query: FirebaseFirestore.Query = db
-    .collection("applications")
-    .where("shopId", "==", params.shopId);
+  return queryShopCollectionWithFallback<SetuApplication>({
+    db,
+    collectionName: "applications",
+    shopId: params.shopId,
+    limit: cap,
+    fallbackLimit: Math.max(cap * 3, 250),
+    indexedQuery: () => {
+      let query: FirebaseFirestore.Query = db
+        .collection("applications")
+        .where("shopId", "==", params.shopId);
 
-  if (params.status) {
-    query = query.where("status", "==", params.status);
-  }
-  if (params.customerId) {
-    query = query.where("customerId", "==", params.customerId);
-    query = query.orderBy("createdAt", "desc");
-  } else {
-    query = query.orderBy("updatedAt", "desc");
-  }
+      if (params.status) {
+        query = query.where("status", "==", params.status);
+      }
+      if (params.customerId) {
+        query = query.where("customerId", "==", params.customerId);
+        query = query.orderBy("createdAt", "desc");
+      } else {
+        query = query.orderBy("updatedAt", "desc");
+      }
 
-  const snap = await query.limit(cap).get();
-  return snap.docs.map((d) => ({ ...(d.data() as SetuApplication), id: d.id }));
+      return query.limit(cap);
+    },
+    fallbackFilter: (app) => {
+      if (params.status && app.status !== params.status) return false;
+      if (params.customerId && app.customerId !== params.customerId) return false;
+      return true;
+    },
+    fallbackSort: (a, b) =>
+      params.customerId
+        ? (b.createdAt || "").localeCompare(a.createdAt || "")
+        : (b.updatedAt || "").localeCompare(a.updatedAt || ""),
+  });
 }
 
 export async function getApplicationDetails(params: {
@@ -72,18 +90,22 @@ export async function getApplicationDetails(params: {
     throw new NotFoundError("Application not found");
   }
 
-  const historySnap = await db
-    .collection("applicationStatusHistory")
-    .where("shopId", "==", params.shopId)
-    .where("applicationId", "==", application.id)
-    .orderBy("createdAt", "asc")
-    .limit(100)
-    .get();
-
-  const history = historySnap.docs.map((d) => ({
-    ...(d.data() as SetuApplicationStatusHistoryItem),
-    id: d.id,
-  }));
+  const history = await queryShopCollectionWithFallback<SetuApplicationStatusHistoryItem>({
+    db,
+    collectionName: "applicationStatusHistory",
+    shopId: params.shopId,
+    limit: 100,
+    fallbackLimit: 300,
+    indexedQuery: () =>
+      db
+        .collection("applicationStatusHistory")
+        .where("shopId", "==", params.shopId)
+        .where("applicationId", "==", application.id)
+        .orderBy("createdAt", "asc")
+        .limit(100),
+    fallbackFilter: (h) => h.applicationId === application.id,
+    fallbackSort: (a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""),
+  });
 
   return { application, history };
 }

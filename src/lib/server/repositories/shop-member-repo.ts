@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { getAdminDb } from "../firebase-admin";
+import { queryShopCollectionWithFallback } from "./firestore-query";
 import type { PermissionOverrides, ShopMemberRole } from "../permissions";
 import { ConflictError, NotFoundError, ServiceUnavailableError } from "../errors/app-error";
 
@@ -49,18 +50,23 @@ export async function findActiveShopMembership(params: {
   const db = getAdminDb();
   if (!db) return null;
 
-  const byUserSnap = await db
-    .collection("shopMembers")
-    .where("shopId", "==", params.shopId)
-    .where("userId", "==", params.userId)
-    .limit(1)
-    .get();
+  const matches = await queryShopCollectionWithFallback<ShopMemberRecord>({
+    db,
+    collectionName: "shopMembers",
+    shopId: params.shopId,
+    limit: 5,
+    fallbackLimit: 100,
+    indexedQuery: () =>
+      db
+        .collection("shopMembers")
+        .where("shopId", "==", params.shopId)
+        .where("userId", "==", params.userId)
+        .limit(1),
+    fallbackFilter: (m) => m.userId === params.userId,
+  });
 
-  if (!byUserSnap.empty) {
-    const member = {
-      ...(byUserSnap.docs[0].data() as ShopMemberRecord),
-      id: byUserSnap.docs[0].id,
-    };
+  if (matches.length > 0) {
+    const member = matches[0];
     return member.status === "ACTIVE" ? member : null;
   }
 

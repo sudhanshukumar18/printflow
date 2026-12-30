@@ -1,4 +1,3 @@
-import { PDFDocument, PageSizes, StandardFonts, rgb } from "pdf-lib";
 import { roundCurrency } from "./setu-logic";
 import type {
   SetuAnalyticsReport,
@@ -289,6 +288,7 @@ export async function generateSetuBusinessSummaryPdf(params: {
   shopName: string;
   report: SetuAnalyticsReport;
 }): Promise<Uint8Array> {
+  const { PDFDocument, PageSizes, StandardFonts, rgb } = await import("pdf-lib");
   const doc = await PDFDocument.create();
   const [w, h] = PageSizes.A4;
   const page = doc.addPage([w, h]);

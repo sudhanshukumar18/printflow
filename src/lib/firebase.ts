@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getAnalytics, isSupported, Analytics } from "firebase/analytics";
+import type { Analytics } from "firebase/analytics";
 import { getFirestore } from "firebase/firestore";
 import { getAuth, type Auth } from "firebase/auth";
 import { getStorage } from "firebase/storage";
@@ -22,14 +22,23 @@ export const db = getFirestore(app);
 export const auth: Auth | null = typeof window !== "undefined" ? getAuth(app) : null;
 export const storage = getStorage(app);
 
-// Initialize Analytics conditionally (only supported in browser environments)
+// Defer Firebase Analytics until browser idle so it never blocks first paint
 let analytics: Analytics | null = null;
 if (typeof window !== "undefined") {
-  isSupported().then((supported) => {
-    if (supported) {
-      analytics = getAnalytics(app);
-    }
-  });
+  const initAnalyticsIdle = () => {
+    void import("firebase/analytics")
+      .then(async ({ getAnalytics, isSupported }) => {
+        if (await isSupported()) {
+          analytics = getAnalytics(app);
+        }
+      })
+      .catch(() => {});
+  };
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(initAnalyticsIdle, { timeout: 4000 });
+  } else {
+    setTimeout(initAnalyticsIdle, 2500);
+  }
 }
 
 export { analytics };

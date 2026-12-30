@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useCallback } from "react";
+import dynamic from "next/dynamic";
 import {
   Upload, FileText, Image as ImageIcon, ArrowLeft, ArrowRight,
   CheckCircle, AlertCircle, Trash2, Eye, Plus, ShieldCheck, Layers, Sparkles, X, Pencil,
@@ -9,16 +10,24 @@ import { useOrderStore } from "@/contexts/order-store-context";
 import { formatFileSize } from "@/lib/utils";
 import { SUPPORTED_FILE_TYPES, SUPPORTED_EXTENSIONS, MAX_FILE_SIZE } from "@/lib/types";
 import type { UploadFile, PrintCenter } from "@/lib/types";
-import { PrintConfigScreen } from "../configuration/print-config-screen";
-import { DocumentPreviewModal } from "./document-preview-modal";
-import {
-  DocumentEditor,
-  type EditorToolTab,
-} from "@/components/editor/document-editor";
+import type { EditorToolTab } from "@/components/editor/document-editor";
 import {
   saveEditorDraftToIDB,
   toExactArrayBuffer,
 } from "@/lib/editor-storage";
+
+const PrintConfigScreen = dynamic(
+  () => import("../configuration/print-config-screen").then((m) => m.PrintConfigScreen),
+  { ssr: false }
+);
+const DocumentPreviewModal = dynamic(
+  () => import("./document-preview-modal").then((m) => m.DocumentPreviewModal),
+  { ssr: false }
+);
+const DocumentEditor = dynamic(
+  () => import("@/components/editor/document-editor").then((m) => m.DocumentEditor),
+  { ssr: false }
+);
 
 interface UploadFlowProps {
   shop?: PrintCenter | null;
